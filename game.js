@@ -1,5 +1,5 @@
 'use strict';
-// サムライレンジャー 段階3：ボス「リサイクルマン」戦（ゴールは仮の色ブロック）
+// サムライレンジャー 段階4：ボス部屋と効果音（ゴールは仮の色ブロック）
 
 // ===== 調整用パラメータ（単位：px, フレーム, px/フレーム） =====
 const VIEW_W = 960, VIEW_H = 540, TILE = 48, STEP_MS = 1000 / 60;
@@ -39,14 +39,19 @@ const BOSS = {
   name: 'リサイクルマン',
   hp: 20, w: 84, h: 126, speed: 0.7, damage: 1,
   startRange: 360,               // この横距離（中心どうし）まで近づくと戦闘開始
-  wallOffset: 420,               // 戦闘開始時のボス中心から左へこの距離に見えない壁
   intro: 90,                     // 登場カットイン
   restMin: 40, restMax: 80,      // 技と技の間に歩く時間
   claw: { range: 140, windup: 18, active: 10, recover: 30, w: 100, h: 90, top: 18 },   // top: 体の上端からの位置
   fire: { min: 160, max: 380, pose: 16, size: 26, speed: 3.2, reach: 420, height: 44 },   // height: 足元から弾の中心まで
-  summon: { every: 360, max: 2 },
   heal: { at: 10, cast: 70, amount: 6 },
   death: 60,
+};
+
+const ROOM = {                   // ボス部屋（最終スクリーン）
+  col: 100,                      // シャッターの列。部屋の左端でもある
+  closeX: 4896,                  // プレイヤーの中心がここを越えたら閉まる
+  dropTime: 16,                  // シャッターが下りる見た目の時間（当たり判定は即座に固体）
+  panTime: 24,                   // カメラが部屋の固定位置へ動く時間
 };
 
 // ===== ステージ =====
@@ -123,7 +128,7 @@ const SCREENS = [
     '####............####',
     '####............####',
   ],
-  [ // 6: 壁を越えて敵2体とボス、ゴール
+  [ // 6: ボス部屋（左端にシャッター）、ゴール
     '....................',
     '....................',
     '....................',
@@ -133,7 +138,7 @@ const SCREENS = [
     '....................',
     '....................',
     '....##..............',
-    '....##...E...BE..G..',
+    '....##.......B...G..',
     '####################',
     '####################',
   ],
@@ -147,10 +152,12 @@ const HINTS = [
   { x: 65.5 * TILE, y: 330, text: 'ジャンプ中にダッシュで飛び越える →' },
 ];
 
+const isTile = (c, r) => r >= 0 && r < ROWS && STAGE[r][c] === '#';
 function isSolid(c, r) {
   if (c < 0 || c >= COLS) return true;    // 左右の端は壁
+  if (roomTime && c === ROOM.col) return true;   // 閉まったシャッター
   if (r < 0 || r >= ROWS) return false;   // 上は開放、下は落下
-  return STAGE[r][c] === '#';
+  return isTile(c, r);
 }
 const toTile = v => Math.floor(v / TILE);
 const EPS = 0.001;
@@ -249,17 +256,18 @@ let padStandard = true;
 const held = a => padHeld.has(a) || [...keysDown].some(code => KEYMAP[code] === a);
 
 addEventListener('keydown', e => {
+  unlockAudio();
   if (e.ctrlKey || e.metaKey || e.altKey) return;   // Ctrl+R などは邪魔しない
   const action = KEYMAP[e.code];
   if (!action) return;
   e.preventDefault();
-  unlockAudio();
   if (e.repeat) return;
   keysDown.add(e.code);
   pressed.add(action);
 });
 addEventListener('keyup', e => keysDown.delete(e.code));
 addEventListener('pointerdown', unlockAudio);
+addEventListener('click', unlockAudio);
 addEventListener('blur', () => {
   keysDown.clear();
   if (scene === 'play') scene = 'pause';
@@ -304,7 +312,7 @@ function unlockAudio() {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
   if (!audio) audio = new AC();
-  if (audio.state === 'suspended') audio.resume().catch(() => {});
+  if (audio.state !== 'running') audio.resume().catch(() => {});
 }
 function envelope(vol, dur) {
   const g = audio.createGain(), t = audio.currentTime;
@@ -322,24 +330,28 @@ function tone(type, from, to, dur, vol) {
   o.start(t);
   o.stop(t + dur);
 }
-function noise(freq, dur, vol) {
-  const len = Math.ceil(audio.sampleRate * dur);
+// フィルターを通したノイズ。from から to へ周波数を動かす
+function noise(filter, from, to, dur, vol) {
+  const len = Math.ceil(audio.sampleRate * dur), t = audio.currentTime;
   const buf = audio.createBuffer(1, len, audio.sampleRate);
   const d = buf.getChannelData(0);
   for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
   const src = audio.createBufferSource(), f = audio.createBiquadFilter();
   src.buffer = buf;
-  f.type = 'bandpass';
-  f.frequency.value = freq;
+  f.type = filter;
+  f.frequency.setValueAtTime(from, t);
+  f.frequency.exponentialRampToValueAtTime(to, t + dur);
   src.connect(f);
   f.connect(envelope(vol, dur));
   src.start();
 }
 const SFX = {
   jump: () => tone('square', 260, 560, 0.12, 0.07),
-  slash: () => noise(3200, 0.1, 0.35),
-  hit: () => { noise(900, 0.09, 0.5); tone('square', 320, 90, 0.1, 0.1); },
-  hurt: () => tone('sawtooth', 300, 60, 0.28, 0.15),
+  slash: () => noise('bandpass', 5200, 900, 0.12, 0.35),
+  hit: () => tone('square', 340, 110, 0.07, 0.12),
+  hurt: () => tone('sawtooth', 130, 85, 0.15, 0.2),
+  kill: () => { noise('lowpass', 2400, 200, 0.28, 0.3); tone('triangle', 300, 50, 0.28, 0.18); },
+  bossKill: () => { noise('lowpass', 3000, 70, 1.4, 0.55); tone('triangle', 240, 28, 1.4, 0.35); },
 };
 function sfx(name) {
   if (audio && audio.state === 'running') SFX[name]();
@@ -351,13 +363,15 @@ let sceneTime = 0;
 let player, enemies, goal, trails, camX;
 let boss;                         // 撃破後（またはボスのいないステージ）は null
 let bossBeaten, fireball, goalMsg;
+let roomTime = 0;                 // シャッターが閉まってからのフレーム数。0 なら開いている
+let panFrom = 0;                  // 閉まった瞬間のカメラ位置
 
 function resetGame() {
   enemies = [];
   trails = [];
   boss = fireball = null;
   bossBeaten = false;
-  goalMsg = 0;
+  goalMsg = roomTime = 0;
   STAGE.forEach((row, r) => [...row].forEach((ch, c) => {
     const x = c * TILE, bottom = (r + 1) * TILE;
     if (ch === 'P') player = createPlayer(x + 10, bottom - 44);
@@ -393,7 +407,17 @@ function createPlayer(x, y) {
 }
 function setScene(name) { scene = name; sceneTime = 0; }
 function startPlay() { resetGame(); setScene('play'); }
+// 入口を越えたらシャッターを閉める
+function updateRoom() {
+  if (roomTime) roomTime++;
+  else if (centerX(player) > ROOM.closeX) { roomTime = 1; panFrom = camX; }
+}
 function updateCamera() {
+  if (roomTime) {
+    const t = Math.min(1, roomTime / ROOM.panTime);
+    camX = panFrom + (ROOM.col * TILE - panFrom) * t * (2 - t);
+    return;
+  }
   camX = Math.max(0, Math.min(STAGE_W - VIEW_W, player.x + player.w / 2 - VIEW_W / 2));
 }
 
@@ -606,6 +630,7 @@ function resolveCombat() {
       e.stun = ENEMY.stun;
       e.knockDir = player.dir;
       sfx('hit');
+      if (e.hp <= 0) sfx('kill');
     }
   }
   enemies = enemies.filter(e => e.hp > 0 && e.y < STAGE_H + 100);
@@ -623,7 +648,7 @@ function createBoss(centerX, bottom) {
   return {
     x: centerX - BOSS.w / 2, y: bottom - BOSS.h, w: BOSS.w, h: BOSS.h, vy: 0, onGround: true,
     dir: -1, hp: BOSS.hp, state: 'wait', t: 0, rest: 0,
-    battleT: 0, healed: false, flash: 0, lastHitBy: 0, wallX: 0,
+    healed: false, flash: 0, lastHitBy: 0,
   };
 }
 const centerX = o => o.x + o.w / 2;
@@ -639,10 +664,7 @@ function updateBoss(b, p) {
   b.t++;
   b.flash = tick(b.flash);
   if (b.state === 'wait') {
-    if (dist <= BOSS.startRange) {
-      b.wallX = centerX(b) - BOSS.wallOffset;
-      setBossState(b, 'intro');
-    }
+    if (dist <= BOSS.startRange) setBossState(b, 'intro');
     return;
   }
   if (b.state === 'dying') {
@@ -655,7 +677,6 @@ function updateBoss(b, p) {
     return;
   }
 
-  if (++b.battleT % BOSS.summon.every === 0) summonMinion(b);
   const { claw, fire, heal } = BOSS;
   if (b.state === 'walk') {
     if (dist > BOSS.speed) moveX(b, b.dir * BOSS.speed);
@@ -683,16 +704,6 @@ function updateBoss(b, p) {
   }
   applyGravity(b);
 }
-// プレイヤーと反対側の横に出す。壁で出せないときは反対側に出す
-function summonMinion(b) {
-  if (enemies.filter(e => e.minion).length >= BOSS.summon.max) return;
-  const bottom = b.y + b.h, row = toTile(bottom - 1);
-  const place = dir => (dir > 0 ? b.x + b.w + 4 : b.x - ENEMY.w - 4);
-  const free = x => !isSolid(toTile(x), row) && !isSolid(toTile(x + ENEMY.w), row);
-  const x = [place(-b.dir), place(b.dir)].find(free);
-  if (x === undefined) return;
-  enemies.push({ ...createWalker(x, bottom), dir: b.dir, minion: true });
-}
 function updateFireball() {
   if (!fireball) return;
   const f = fireball;
@@ -715,6 +726,7 @@ function resolveBossCombat(b, p) {
     if (b.hp <= 0) {
       setBossState(b, 'dying');
       fireball = null;
+      sfx('bossKill');
       return;
     }
     if (!b.healed && b.hp <= BOSS.heal.at) {
@@ -730,10 +742,6 @@ function resolveBossCombat(b, p) {
     hurtPlayer(p, BOSS.damage, fireball.dir);
     fireball = null;
   }
-}
-// 戦闘開始から撃破まで、見えない壁より左へは戻れない
-function applyBossWall(b, p) {
-  if (b && b.state !== 'wait' && p.x < b.wallX) p.x = b.wallX;
 }
 
 // ===== 1ステップ（1/60秒） =====
@@ -752,12 +760,13 @@ function step() {
   } else if (scene === 'down') {
     enemies.forEach(updateEnemy);
     updateDown(player);
+    if (roomTime) roomTime++;
     updateCamera();
   } else if (start) {
     setScene('pause');
   } else {
     updatePlayer(player);
-    applyBossWall(boss, player);
+    updateRoom();
     enemies.forEach(updateEnemy);
     if (boss) updateBoss(boss, player);
     updateFireball();
@@ -842,18 +851,20 @@ function drawSprite(o, dir, sheet, frame, white = false) {
   ctx.restore();
 }
 // 下に何もない足場（浮き足場）は上面が草、地面につながるものは金属
-const isFloating = (c, r) => r < ROWS - 1 && !isSolid(c, r + 1);
+const isFloating = (c, r) => r < ROWS - 1 && !isTile(c, r + 1);
 function drawWorld() {
   ctx.save();
   ctx.translate(-Math.round(camX), -CAM_Y);
   const c0 = toTile(camX);
   for (let r = 0; r < ROWS; r++) {
     for (let c = c0; c <= c0 + VIEW_W / TILE + 1 && c < COLS; c++) {
-      if (!isSolid(c, r)) continue;
+      if (!isTile(c, r)) continue;
       ctx.drawImage((isFloating(c, r) ? TILES.grass : TILES.metal).canvas, c * TILE, r * TILE);
     }
   }
   for (const h of HINTS) text(h.text, h.x, h.y, 16, '#c9d3e6');
+
+  drawShutter();
 
   const g = goal;                       // 鳥居（ボス撃破までは薄く表示）
   ctx.globalAlpha = boss ? 0.45 : 1;
@@ -883,6 +894,35 @@ function drawWorld() {
   }
   if (fireball) drawFireball(fireball);
   ctx.restore();
+}
+// ボス部屋の入口。開いているときは天井側に巻き上がっている
+function drawShutter() {
+  const x = ROOM.col * TILE, top = CAM_Y, floor = 10 * TILE, open = top + 90;
+  const t = Math.min(1, roomTime / ROOM.dropTime), bottom = open + (floor - open) * t * t;
+  for (let y = bottom - 28; y > top - 16; y -= 16) {      // 横板
+    rect('#5b6472', x + 4, y, TILE - 8, 16);
+    rect('#8b95a5', x + 4, y, TILE - 8, 3);
+    rect('#3a414c', x + 4, y + 14, TILE - 8, 2);
+  }
+  ctx.save();                                             // 下端の警告しま模様
+  ctx.beginPath();
+  ctx.rect(x + 2, bottom - 14, TILE - 4, 14);
+  ctx.clip();
+  rect('#f2c230', x, bottom - 14, TILE, 14);
+  ctx.fillStyle = '#23262d';
+  for (let i = -1; i < 4; i++) {
+    const sx = x + i * 16;
+    ctx.beginPath();
+    ctx.moveTo(sx, bottom);
+    ctx.lineTo(sx + 14, bottom - 14);
+    ctx.lineTo(sx + 22, bottom - 14);
+    ctx.lineTo(sx + 8, bottom);
+    ctx.fill();
+  }
+  ctx.restore();
+  rect('#2f3540', x - 6, top, TILE + 12, 34);             // 巻き上げ箱
+  rect('#c8a24a', x - 6, top + 30, TILE + 12, 4);
+  disc(roomTime ? '#ff5a4a' : '#5fd66a', x + TILE / 2, top + 16, 6);   // 閉=赤、開=緑
 }
 function disc(color, x, y, r) {
   ctx.fillStyle = color;
