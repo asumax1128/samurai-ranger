@@ -248,7 +248,8 @@ const KEYMAP = {
   KeyZ: 'jump', KeyK: 'jump', KeyX: 'attack', KeyJ: 'attack',
   KeyC: 'dash', KeyL: 'dash', Enter: 'pause', KeyR: 'retry',
 };
-const PADMAP = { 14: 'left', 15: 'right', 0: 'jump', 2: 'attack', 1: 'dash', 4: 'dash', 5: 'dash', 9: 'pause' };
+// 任天堂配列：B（下）=0、Y（左）=2、R=5
+const PADMAP = { 14: 'left', 15: 'right', 0: 'jump', 2: 'attack', 5: 'dash', 9: 'pause' };
 const STICK_DEADZONE = 0.35;
 
 const keysDown = new Set();       // 押下中の KeyboardEvent.code
@@ -1068,9 +1069,9 @@ function drawTitle() {
   const rows = [
     ['', 'キーボード', 'ゲームパッド'],
     ['移動', '← → ／ A D', '左スティック ／ 十字キー'],
-    ['ジャンプ', 'Z ／ K', 'A'],
-    ['斬撃', 'X ／ J', 'X'],
-    ['ダッシュ', 'C ／ L', 'B ／ LB ／ RB'],
+    ['ジャンプ', 'Z ／ K', 'B'],
+    ['斬撃', 'X ／ J', 'Y'],
+    ['ダッシュ', 'C ／ L', 'R'],
     ['ポーズ', 'Enter', 'Start'],
     ['リトライ', 'R', 'Start（ゲームオーバー・クリア時）'],
   ];
@@ -1084,7 +1085,7 @@ function drawTitle() {
     ? `接続中のゲームパッド：${padName}${padStandard ? '' : '（非標準配列）'}`
     : 'ゲームパッド：未接続（接続してボタンを押すと認識します）';
   text(pad, VIEW_W / 2, 425, 16, padName ? '#9fe8a8' : '#98a1b3', 'center', 900);
-  if (sceneTime % 60 < 40) text('Enter ／ Z ／ Start ／ A でスタート', VIEW_W / 2, 485, 22);
+  if (sceneTime % 60 < 40) text('Enter ／ Z ／ Start ／ B でスタート', VIEW_W / 2, 485, 22);
 }
 function draw() {
   if (scene === 'title') drawTitle();
