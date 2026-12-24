@@ -38,6 +38,7 @@ const DOWN = { fall: 20, lie: 40 };   // ゲームオーバー演出：倒れ込
 const BOSS = {
   name: 'リサイクルマン',
   hp: 20, w: 84, h: 126, speed: 0.7, damage: 1,
+  climbTime: 12,                 // 1マスの段差を登るのにかかる時間
   startRange: 360,               // この横距離（中心どうし）まで近づくと戦闘開始
   intro: 90,                     // 登場カットイン
   restMin: 40, restMax: 80,      // 技と技の間に歩く時間
@@ -137,7 +138,7 @@ const SCREENS = [
     '....................',
     '....................',
     '....................',
-    '....##..............',
+    '....................',
     '....##.......B...G..',
     '####################',
     '####################',
@@ -648,13 +649,13 @@ function createBoss(centerX, bottom) {
   return {
     x: centerX - BOSS.w / 2, y: bottom - BOSS.h, w: BOSS.w, h: BOSS.h, vy: 0, onGround: true,
     dir: -1, hp: BOSS.hp, state: 'wait', t: 0, rest: 0,
-    healed: false, flash: 0, lastHitBy: 0,
+    climb: 0, healed: false, flash: 0, lastHitBy: 0,
   };
 }
 const centerX = o => o.x + o.w / 2;
 function setBossState(b, state) {
   b.state = state;
-  b.t = 0;
+  b.t = b.climb = 0;
   if (state === 'walk') b.rest = BOSS.restMin + Math.floor(Math.random() * (BOSS.restMax - BOSS.restMin + 1));
 }
 const inBattle = b => b && !['wait', 'intro', 'dying'].includes(b.state);
@@ -679,7 +680,14 @@ function updateBoss(b, p) {
 
   const { claw, fire, heal } = BOSS;
   if (b.state === 'walk') {
-    if (dist > BOSS.speed) moveX(b, b.dir * BOSS.speed);
+    if (b.climb) {                                   // 登っている間は落下も技もなし
+      b.climb--;
+      b.y -= TILE / BOSS.climbTime;
+      return;
+    }
+    const drop = dropSide(b, p);
+    if (drop) moveX(b, drop * BOSS.speed);
+    else if (dist > BOSS.speed && moveX(b, b.dir * BOSS.speed) && canClimb(b)) b.climb = BOSS.climbTime;
     if (b.t >= b.rest) {
       if (dist <= claw.range) setBossState(b, 'windup');
       else if (dist >= fire.min && dist <= fire.max && !fireball) setBossState(b, 'fire');
@@ -703,6 +711,22 @@ function updateBoss(b, p) {
     setBossState(b, 'walk');
   }
   applyGravity(b);
+}
+// 段差の端で、下にいるプレイヤーの真上に来たときに降りる側（-1 / 1）。それ以外は 0
+function dropSide(b, p) {
+  const below = p.onGround && b.onGround && p.y + p.h > b.y + b.h;
+  if (!below || p.x >= b.x + b.w || p.x + p.w <= b.x) return 0;
+  return isSolid(toTile(b.x), toTile(b.y + b.h + 1)) ? 1 : -1;
+}
+// 進行方向の段差がちょうど1マスで、登った先に体が入る空きがあるか
+function canClimb(b) {
+  const front = toTile(b.dir > 0 ? b.x + b.w + 1 : b.x - 1), foot = toTile(b.y + b.h - 1);
+  if (!b.onGround || !isSolid(front, foot)) return false;
+  const left = Math.min(front, toTile(b.x)), right = Math.max(front, toTile(b.x + b.w - 1));
+  for (let r = toTile(b.y - TILE); r < foot; r++) {
+    for (let c = left; c <= right; c++) if (isSolid(c, r)) return false;
+  }
+  return true;
 }
 function updateFireball() {
   if (!fireball) return;
