@@ -1,5 +1,5 @@
 'use strict';
-// サムライレンジャー 段階5：ボスの追加モーション（ゴールは仮の色ブロック）
+// サムライレンジャー 段階6：斬撃波（ゴールは仮の色ブロック）
 
 // ===== 調整用パラメータ（単位：px, フレーム, px/フレーム） =====
 const VIEW_W = 960, VIEW_H = 540, TILE = 48, STEP_MS = 1000 / 60;
@@ -27,6 +27,7 @@ const ATTACK = {
   buffer: 14,                    // 斬撃の先行入力
   damage: 1,
 };
+const WAVE = { speed: 6, reach: 120, w: 34, h: 40 };   // 斬撃波。reach は発射位置からの最大飛距離、ダメージは斬撃と同じ
 const HURT = { maxHp: 10, invuln: 60, stun: 18, knockX: 4.5, knockY: -6, pitDamage: 2 };
 const ENEMY = { hp: 3, speed: 1.2, damage: 1, stun: 18, knock: 1.5, w: 36, h: 38 };
 const FLYER = {
@@ -369,12 +370,14 @@ let sceneTime = 0;
 let player, enemies, goal, trails, camX;
 let boss;                         // 撃破後（またはボスのいないステージ）は null
 let bossBeaten, fireball, goalMsg;
+let waves;                        // 飛んでいる斬撃波
 let roomTime = 0;                 // シャッターが閉まってからのフレーム数。0 なら開いている
 let panFrom = 0;                  // 閉まった瞬間のカメラ位置
 
 function resetGame() {
   enemies = [];
   trails = [];
+  waves = [];
   boss = fireball = null;
   bossBeaten = false;
   goalMsg = roomTime = 0;
@@ -386,7 +389,7 @@ function resetGame() {
     if (ch === 'F') enemies.push({
       fly: true, x: x + (TILE - FLYER.w) / 2, y: r * TILE + (TILE - FLYER.h) / 2, w: FLYER.w, h: FLYER.h,
       homeX: x + (TILE - FLYER.w) / 2, homeY: r * TILE + (TILE - FLYER.h) / 2,
-      dir: -1, hp: FLYER.hp, stun: 0, knockDir: 0, lastHitBy: 0,
+      dir: -1, hp: FLYER.hp, stun: 0, knockDir: 0,
       animT: 0,
     });
     if (ch === 'G') goal = { x, y: bottom - 144, w: 96, h: 144 };
@@ -396,7 +399,7 @@ function resetGame() {
 function createWalker(x, bottom) {
   return {
     x, y: bottom - ENEMY.h, w: ENEMY.w, h: ENEMY.h, vy: 0,
-    dir: -1, hp: ENEMY.hp, stun: 0, knockDir: 0, onGround: true, lastHitBy: 0,
+    dir: -1, hp: ENEMY.hp, stun: 0, knockDir: 0, onGround: true,
     animT: 0,
   };
 }
@@ -406,7 +409,7 @@ function createPlayer(x, y) {
     hp: HURT.maxHp, invuln: 0, stun: 0,
     coyote: 0, jumpBuf: 0, jumping: false,
     dash: 0, dashCd: 0, dashBuf: 0, airDashUsed: false,
-    atk: null, atkBuf: 0, atkSerial: 0, combo: 0, comboTimer: 0,
+    atk: null, atkBuf: 0, combo: 0, comboTimer: 0,
     safeX: x, safeY: y,
     anim: { sheet: 'idle', frame: 0, t: 0, land: 0, wasAir: false },   // 表示専用。挙動には使わない
   };
@@ -431,7 +434,7 @@ function updateCamera() {
 function startAttack(p) {
   const air = !p.onGround;
   p.combo = air ? 0 : (p.comboTimer > 0 ? p.combo % 3 + 1 : 1);
-  p.atk = { t: 0, air, step: p.combo, id: ++p.atkSerial };
+  p.atk = { t: 0, air, step: p.combo, hits: new Set() };   // hits: この1振りで当てた相手
   p.atkBuf = 0;
   p.comboTimer = 0;
   sfx('slash');
@@ -444,6 +447,40 @@ function attackBox(p) {
     y: p.y + p.h / 2 - ATTACK.height / 2,
     w: ATTACK.reach, h: ATTACK.height,
   };
+}
+// 斬撃波を進め、斬撃の判定が出る瞬間に新しい1発を放つ
+function updateWaves(p) {
+  for (const w of waves) {
+    if (w.moved >= WAVE.reach || moveX(w, w.dir * WAVE.speed)) w.dead = true;
+    w.moved += WAVE.speed;
+  }
+  if (p.atk && p.atk.t === ATTACK.activeFrom) {
+    const w = {
+      x: p.x + (p.dir > 0 ? 0 : p.w - WAVE.w), y: p.y + p.h / 2 - WAVE.h / 2, w: WAVE.w, h: WAVE.h,
+      dir: p.dir, moved: 0, hits: p.atk.hits, dead: false,
+    };
+    const gap = p.dir > 0 ? p.x + p.w - w.x : w.x + w.w - p.x;
+    if (!moveX(w, p.dir * gap)) waves.push(w);          // 体の前まで出す間に壁があれば放たない
+  }
+  clearWaves();
+}
+function clearWaves() { waves = waves.filter(w => !w.dead); }
+// 近接の斬撃と斬撃波が target に新しく当たった数と、押す向き。1振りにつき同じ相手へは1度だけ
+function slashHits(target) {
+  const box = attackBox(player), res = { count: 0, dir: 0 };
+  const hit = (hits, dir) => {
+    if (hits.has(target)) return;
+    hits.add(target);
+    res.count++;
+    res.dir = dir;
+  };
+  if (box && overlap(box, target)) hit(player.atk.hits, player.dir);
+  for (const w of waves) {
+    if (w.dead || !overlap(w, target)) continue;
+    w.dead = true;
+    hit(w.hits, w.dir);
+  }
+  return res;
 }
 function hurtPlayer(p, damage, dir) {
   p.hp = Math.max(0, p.hp - damage);
@@ -628,13 +665,12 @@ function updateEnemy(e) {
   applyGravity(e);
 }
 function resolveCombat() {
-  const box = attackBox(player);
   for (const e of enemies) {
-    if (box && e.lastHitBy !== player.atk.id && overlap(box, e)) {
-      e.lastHitBy = player.atk.id;       // 1回の斬撃で当たるのは1度だけ
-      e.hp -= ATTACK.damage;
+    const { count, dir } = slashHits(e);
+    if (count) {
+      e.hp -= ATTACK.damage * count;
       e.stun = ENEMY.stun;
-      e.knockDir = player.dir;
+      e.knockDir = dir;
       sfx('hit');
       if (e.hp <= 0) sfx('kill');
     }
@@ -654,7 +690,7 @@ function createBoss(centerX, bottom) {
   return {
     x: centerX - BOSS.w / 2, y: bottom - BOSS.h, w: BOSS.w, h: BOSS.h, vy: 0, onGround: true,
     dir: -1, hp: BOSS.hp, state: 'wait', t: 0, rest: 0,
-    climb: 0, healed: false, hurtPose: 0, lastHitBy: 0,
+    climb: 0, healed: false, hurtPose: 0,
   };
 }
 const centerX = o => o.x + o.w / 2;
@@ -746,10 +782,9 @@ function clawBox(b) {
 }
 function resolveBossCombat(b, p) {
   if (!inBattle(b)) return;
-  const box = attackBox(p);
-  if (box && b.lastHitBy !== p.atk.id && overlap(box, b)) {
-    b.lastHitBy = p.atk.id;
-    b.hp -= ATTACK.damage;
+  const { count } = slashHits(b);
+  if (count) {
+    b.hp -= ATTACK.damage * count;
     b.hurtPose = ANIM.bossHurtTime;
     sfx('hit');
     if (b.hp <= 0) {
@@ -789,6 +824,7 @@ function step() {
   } else if (scene === 'down') {
     enemies.forEach(updateEnemy);
     updateDown(player);
+    updateWaves(player);
     if (roomTime) roomTime++;
     updateCamera();
   } else if (start) {
@@ -799,8 +835,10 @@ function step() {
     enemies.forEach(updateEnemy);
     if (boss) updateBoss(boss, player);
     updateFireball();
+    updateWaves(player);
     resolveCombat();
     if (scene === 'play') resolveBossCombat(boss, player);
+    clearWaves();
     if (scene === 'play') updateAnim(player);
     advanceAttack(player);
     updateSafePoint(player);
@@ -921,6 +959,7 @@ function drawWorld() {
   if (!(p.invuln && scene === 'play' && p.invuln % 8 < 4)) {
     drawSprite(p, p.dir, p.anim.sheet, p.anim.frame);
   }
+  waves.forEach(drawWave);
   if (fireball) drawFireball(fireball);
   ctx.restore();
 }
@@ -1011,6 +1050,26 @@ function drawBoss(b) {
     ctx.fill();
     ctx.globalAlpha = 1;
   }
+}
+// 前へふくらんだ三日月。外側が薄い水色、芯が白で、飛ぶほど薄くなる
+function drawWave(w) {
+  const crescent = (color, half, back, front, inner) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(back, -half);
+    ctx.quadraticCurveTo(front * 2 - back, 0, back, half);      // 弧の先端がちょうど front に届く
+    ctx.quadraticCurveTo(inner * 2 - back, 0, back, -half);
+    ctx.fill();
+  };
+  ctx.save();
+  ctx.translate(centerX(w), w.y + w.h / 2);
+  ctx.scale(w.dir, 1);
+  ctx.globalAlpha = 0.35 * (1 - w.moved / WAVE.reach * 0.6);
+  crescent('#8fdcff', 17, -26, 8, -6);                          // 残像
+  ctx.globalAlpha = 1 - w.moved / WAVE.reach * 0.5;
+  crescent('#8fdcff', 21, -16, 17, 1);
+  crescent('#ffffff', 17, -11, 14, 5);
+  ctx.restore();
 }
 function drawFireball(f) {
   const x = centerX(f), y = f.y + f.h / 2, flick = f.moved % 13 < 6 ? 1 : 0;
