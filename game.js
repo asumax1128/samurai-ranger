@@ -1,5 +1,5 @@
 'use strict';
-// サムライレンジャー 段階4：ボス部屋と効果音（ゴールは仮の色ブロック）
+// サムライレンジャー 段階5：ボスの追加モーション（ゴールは仮の色ブロック）
 
 // ===== 調整用パラメータ（単位：px, フレーム, px/フレーム） =====
 const VIEW_W = 960, VIEW_H = 540, TILE = 48, STEP_MS = 1000 / 60;
@@ -198,7 +198,7 @@ const overlap = (a, b) =>
 
 // ===== 素材 =====
 const SPRITE_SCALE = 0.4;
-// 寸法は SPRITES.md（第1バッチ）と SPRITES2.md（第2）、SPRITES3.md（ボス）を参照
+// 寸法は SPRITES.md（第1バッチ）と SPRITES2.md（第2）、SPRITES3.md・SPRITES4.md（ボス）を参照
 // feet:  各コマの足元中央のx（セル内、実測値）。当たり判定の中央に合わせて体の横ぶれを防ぐ
 // base:  当たり判定の底辺（enemyFly だけは中心）に合わせるセル内のy
 // faces: 原画の向き。1=右向き、-1=左向き
@@ -213,6 +213,8 @@ const SHEETS = {
   enemyWalk: { src: 'assets/enemy-walk.png', w: 179, h: 191, base: 183, faces: 1, feet: [80, 92, 80, 91] },
   enemyFly:  { src: 'assets/enemy-fly.png',  w: 174, h: 166, base: 83, faces: -1, feet: [90, 91] },
   boss:   { src: 'assets/boss-recycle.png', w: 333, h: 368, base: 360, faces: -1, feet: [168, 182, 195] },
+  bossMove:   { src: 'assets/boss-recycle-move.png',   w: 332, h: 368, base: 360, faces: -1, feet: [202, 170, 170, 156] },
+  bossAttack: { src: 'assets/boss-recycle-attack.png', w: 380, h: 383, base: 375, faces: -1, feet: [188, 190, 190, 189] },
 };
 // crop: 画像の周囲にある灰色の余白を除いた範囲 [x, y, 幅, 高さ]
 const TILES = {
@@ -226,6 +228,8 @@ const ANIM = {
   slashStarts: [0, 4, 7, 11],
   dashHold: 6,                   // ダッシュ1コマの表示フレーム数
   landTime: 6,                   // 着地コマの表示フレーム数
+  bossStepHold: 8,               // ボスの歩行1コマの表示フレーム数
+  bossHurtTime: 8,               // ボスのダメージポーズの表示フレーム数
 };
 const dashFrame = elapsed => Math.floor(elapsed / ANIM.dashHold) % SHEETS.dash.feet.length;
 
@@ -649,7 +653,7 @@ function createBoss(centerX, bottom) {
   return {
     x: centerX - BOSS.w / 2, y: bottom - BOSS.h, w: BOSS.w, h: BOSS.h, vy: 0, onGround: true,
     dir: -1, hp: BOSS.hp, state: 'wait', t: 0, rest: 0,
-    climb: 0, healed: false, flash: 0, lastHitBy: 0,
+    climb: 0, healed: false, hurtPose: 0, lastHitBy: 0,
   };
 }
 const centerX = o => o.x + o.w / 2;
@@ -663,7 +667,7 @@ const inBattle = b => b && !['wait', 'intro', 'dying'].includes(b.state);
 function updateBoss(b, p) {
   const gap = centerX(p) - centerX(b), dist = Math.abs(gap);
   b.t++;
-  b.flash = tick(b.flash);
+  b.hurtPose = tick(b.hurtPose);                     // 表示専用
   if (b.state === 'wait') {
     if (dist <= BOSS.startRange) setBossState(b, 'intro');
     return;
@@ -745,7 +749,7 @@ function resolveBossCombat(b, p) {
   if (box && b.lastHitBy !== p.atk.id && overlap(box, b)) {
     b.lastHitBy = p.atk.id;
     b.hp -= ATTACK.damage;
-    b.flash = 6;
+    b.hurtPose = ANIM.bossHurtTime;
     sfx('hit');
     if (b.hp <= 0) {
       setBossState(b, 'dying');
@@ -843,7 +847,7 @@ function prepareAssets() {
   const { naturalWidth: w, naturalHeight: h } = BG.img;
   BG.canvas = prerender(BG.img, [0, 0, w, h], Math.round(w * VIEW_H / h), VIEW_H);
   // 斬撃を受けた瞬間に光らせるための、白いシルエット
-  for (const s of [SHEETS.enemyWalk, SHEETS.enemyFly, SHEETS.boss]) {
+  for (const s of [SHEETS.enemyWalk, SHEETS.enemyFly]) {
     const { naturalWidth: sw, naturalHeight: sh } = s.img;
     s.white = prerender(s.img, [0, 0, sw, sh], sw, sh);
     const g = s.white.getContext('2d');
@@ -954,6 +958,19 @@ function disc(color, x, y, r) {
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
 }
+// ボスの状態から [シート, コマ] を決める
+function bossPose(b) {
+  if (b.state === 'dying') return ['bossMove', 3];
+  if (b.hurtPose) return ['bossMove', 2];
+  switch (b.state) {
+    case 'walk': return ['bossMove', Math.floor(b.t / ANIM.bossStepHold) % 2];
+    case 'windup': return ['bossAttack', 0];
+    case 'claw': return ['bossAttack', 1];
+    case 'fire': return ['bossAttack', 2];
+    case 'heal': return ['bossAttack', 3];
+    default: return ['boss', 0];                     // 待機・カットイン・ツメの後隙
+  }
+}
 function drawBoss(b) {
   const x = centerX(b), foot = b.y + b.h;
   if (b.state === 'heal') {                          // 足元から緑の光が立ちのぼる
@@ -964,14 +981,14 @@ function drawBoss(b) {
     ctx.fillStyle = glow;
     ctx.fillRect(x - 115, foot - 180, 230, 230);
   }
-  const frame = b.state === 'claw' ? 1 : b.state === 'fire' ? 2 : 0;
+  const [sheet, frame] = bossPose(b);
   if (b.state === 'dying') {
     ctx.globalAlpha = 1 - b.t / BOSS.death;
-    drawSprite(b, b.dir, 'boss', 0, b.t % 8 < 4);
+    drawSprite(b, b.dir, sheet, frame);
     ctx.globalAlpha = 1;
     return;
   }
-  drawSprite(b, b.dir, 'boss', frame, b.flash > 0);
+  drawSprite(b, b.dir, sheet, frame);
   if (b.state === 'heal') {
     for (let i = 0; i < 12; i++) {
       const rise = (b.t * 2 + i * 37) % 150;
