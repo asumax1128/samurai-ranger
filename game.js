@@ -1,5 +1,5 @@
 'use strict';
-// サムライレンジャー 段階2：第2バッチ素材と飛行ドローン（ゴールは仮の色ブロック）
+// サムライレンジャー 段階3：ボス「リサイクルマン」戦（ゴールは仮の色ブロック）
 
 // ===== 調整用パラメータ（単位：px, フレーム, px/フレーム） =====
 const VIEW_W = 960, VIEW_H = 540, TILE = 48, STEP_MS = 1000 / 60;
@@ -35,9 +35,22 @@ const FLYER = {
   bob: 10, bobPeriod: 120,       // 上下のゆれ幅と周期
 };
 const DOWN = { fall: 20, lie: 40 };   // ゲームオーバー演出：倒れ込み → 倒れた状態
+const BOSS = {
+  name: 'リサイクルマン',
+  hp: 20, w: 84, h: 126, speed: 0.7, damage: 1,
+  startRange: 360,               // この横距離（中心どうし）まで近づくと戦闘開始
+  wallOffset: 420,               // 戦闘開始時のボス中心から左へこの距離に見えない壁
+  intro: 90,                     // 登場カットイン
+  restMin: 40, restMax: 80,      // 技と技の間に歩く時間
+  claw: { range: 140, windup: 18, active: 10, recover: 30, w: 100, h: 90, top: 18 },   // top: 体の上端からの位置
+  fire: { min: 160, max: 380, pose: 16, size: 26, speed: 3.2, reach: 420, height: 44 },   // height: 足元から弾の中心まで
+  summon: { every: 360, max: 2 },
+  heal: { at: 10, cast: 70, amount: 6 },
+  death: 60,
+};
 
 // ===== ステージ =====
-// # = 足場  P = 開始位置  E = 歩行ザコ  F = 飛行ドローン  G = ゴール
+// # = 足場  P = 開始位置  E = 歩行ザコ  F = 飛行ドローン  B = ボス  G = ゴール
 // 1画面 = 20列 × 12行。横に6画面つなげて全長120列にする。
 const SCREENS = [
   [ // 1: 平地と段差
@@ -110,7 +123,7 @@ const SCREENS = [
     '####............####',
     '####............####',
   ],
-  [ // 6: 壁を越えて敵2体、ゴール
+  [ // 6: 壁を越えて敵2体とボス、ゴール
     '....................',
     '....................',
     '....................',
@@ -120,7 +133,7 @@ const SCREENS = [
     '....................',
     '....................',
     '....##..............',
-    '....##...E....E..G..',
+    '....##...E...BE..G..',
     '####################',
     '####################',
   ],
@@ -177,7 +190,7 @@ const overlap = (a, b) =>
 
 // ===== 素材 =====
 const SPRITE_SCALE = 0.4;
-// 寸法は SPRITES.md（第1バッチ）と SPRITES2.md（第2バッチ）を参照
+// 寸法は SPRITES.md（第1バッチ）と SPRITES2.md（第2）、SPRITES3.md（ボス）を参照
 // feet:  各コマの足元中央のx（セル内、実測値）。当たり判定の中央に合わせて体の横ぶれを防ぐ
 // base:  当たり判定の底辺（enemyFly だけは中心）に合わせるセル内のy
 // faces: 原画の向き。1=右向き、-1=左向き
@@ -191,12 +204,14 @@ const SHEETS = {
   dash:   { src: 'assets/hero-dash.png',    w: 237, h: 206, base: 198, faces: 1, feet: [147, 146] },
   enemyWalk: { src: 'assets/enemy-walk.png', w: 179, h: 191, base: 183, faces: 1, feet: [80, 92, 80, 91] },
   enemyFly:  { src: 'assets/enemy-fly.png',  w: 174, h: 166, base: 83, faces: -1, feet: [90, 91] },
+  boss:   { src: 'assets/boss-recycle.png', w: 333, h: 368, base: 360, faces: -1, feet: [168, 182, 195] },
 };
 // crop: 画像の周囲にある灰色の余白を除いた範囲 [x, y, 幅, 高さ]
 const TILES = {
   metal: { src: 'assets/tiles/tile-r1c2.png', crop: [10, 15, 215, 216] },
   grass: { src: 'assets/tiles/tile-r3c1.png', crop: [16, 64, 213, 158] },
 };
+const PORTRAIT = { src: 'assets/boss-recycle-portrait.png' };
 const BG = { src: 'assets/stage-bg2.jpg', parallax: 0.3 };
 const ANIM = {
   idleFps: 4, runFps: 9, walkFps: 6, flyFps: 10,
@@ -334,18 +349,20 @@ function sfx(name) {
 let scene = 'title';              // title / play / pause / down（倒れる演出） / gameover / clear
 let sceneTime = 0;
 let player, enemies, goal, trails, camX;
+let boss;                         // 撃破後（またはボスのいないステージ）は null
+let bossBeaten, fireball, goalMsg;
 
 function resetGame() {
   enemies = [];
   trails = [];
+  boss = fireball = null;
+  bossBeaten = false;
+  goalMsg = 0;
   STAGE.forEach((row, r) => [...row].forEach((ch, c) => {
     const x = c * TILE, bottom = (r + 1) * TILE;
     if (ch === 'P') player = createPlayer(x + 10, bottom - 44);
-    if (ch === 'E') enemies.push({
-      x: x + 6, y: bottom - ENEMY.h, w: ENEMY.w, h: ENEMY.h, vy: 0,
-      dir: -1, hp: ENEMY.hp, stun: 0, knockDir: 0, onGround: true, lastHitBy: 0,
-      animT: 0,
-    });
+    if (ch === 'E') enemies.push(createWalker(x + 6, bottom));
+    if (ch === 'B') boss = createBoss(x + TILE / 2, bottom);
     if (ch === 'F') enemies.push({
       fly: true, x: x + (TILE - FLYER.w) / 2, y: r * TILE + (TILE - FLYER.h) / 2, w: FLYER.w, h: FLYER.h,
       homeX: x + (TILE - FLYER.w) / 2, homeY: r * TILE + (TILE - FLYER.h) / 2,
@@ -355,6 +372,13 @@ function resetGame() {
     if (ch === 'G') goal = { x, y: bottom - 144, w: 96, h: 144 };
   }));
   updateCamera();
+}
+function createWalker(x, bottom) {
+  return {
+    x, y: bottom - ENEMY.h, w: ENEMY.w, h: ENEMY.h, vy: 0,
+    dir: -1, hp: ENEMY.hp, stun: 0, knockDir: 0, onGround: true, lastHitBy: 0,
+    animT: 0,
+  };
 }
 function createPlayer(x, y) {
   return {
@@ -593,6 +617,125 @@ function resolveCombat() {
   }
 }
 
+// ===== ボス =====
+// state: wait（待機）→ intro（カットイン）→ walk ⇄ windup→claw→recover / fire / heal → dying
+function createBoss(centerX, bottom) {
+  return {
+    x: centerX - BOSS.w / 2, y: bottom - BOSS.h, w: BOSS.w, h: BOSS.h, vy: 0, onGround: true,
+    dir: -1, hp: BOSS.hp, state: 'wait', t: 0, rest: 0,
+    battleT: 0, healed: false, flash: 0, lastHitBy: 0, wallX: 0,
+  };
+}
+const centerX = o => o.x + o.w / 2;
+function setBossState(b, state) {
+  b.state = state;
+  b.t = 0;
+  if (state === 'walk') b.rest = BOSS.restMin + Math.floor(Math.random() * (BOSS.restMax - BOSS.restMin + 1));
+}
+const inBattle = b => b && !['wait', 'intro', 'dying'].includes(b.state);
+
+function updateBoss(b, p) {
+  const gap = centerX(p) - centerX(b), dist = Math.abs(gap);
+  b.t++;
+  b.flash = tick(b.flash);
+  if (b.state === 'wait') {
+    if (dist <= BOSS.startRange) {
+      b.wallX = centerX(b) - BOSS.wallOffset;
+      setBossState(b, 'intro');
+    }
+    return;
+  }
+  if (b.state === 'dying') {
+    if (b.t >= BOSS.death) { boss = null; bossBeaten = true; }
+    return;
+  }
+  if (gap) b.dir = Math.sign(gap);
+  if (b.state === 'intro') {
+    if (b.t >= BOSS.intro) setBossState(b, 'walk');
+    return;
+  }
+
+  if (++b.battleT % BOSS.summon.every === 0) summonMinion(b);
+  const { claw, fire, heal } = BOSS;
+  if (b.state === 'walk') {
+    if (dist > BOSS.speed) moveX(b, b.dir * BOSS.speed);
+    if (b.t >= b.rest) {
+      if (dist <= claw.range) setBossState(b, 'windup');
+      else if (dist >= fire.min && dist <= fire.max && !fireball) setBossState(b, 'fire');
+    }
+  } else if (b.state === 'windup') {
+    if (b.t >= claw.windup) setBossState(b, 'claw');
+  } else if (b.state === 'claw') {
+    if (b.t >= claw.active) setBossState(b, 'recover');
+  } else if (b.state === 'recover') {
+    if (b.t >= claw.recover) setBossState(b, 'walk');
+  } else if (b.state === 'fire') {
+    if (b.t >= fire.pose) {
+      fireball = {
+        x: (b.dir > 0 ? b.x + b.w : b.x) - fire.size / 2, y: b.y + b.h - fire.height - fire.size / 2,
+        w: fire.size, h: fire.size, dir: b.dir, moved: 0,
+      };
+      setBossState(b, 'walk');
+    }
+  } else if (b.state === 'heal' && b.t >= heal.cast) {
+    b.hp = Math.min(BOSS.hp, b.hp + heal.amount);
+    setBossState(b, 'walk');
+  }
+  applyGravity(b);
+}
+// プレイヤーと反対側の横に出す。壁で出せないときは反対側に出す
+function summonMinion(b) {
+  if (enemies.filter(e => e.minion).length >= BOSS.summon.max) return;
+  const bottom = b.y + b.h, row = toTile(bottom - 1);
+  const place = dir => (dir > 0 ? b.x + b.w + 4 : b.x - ENEMY.w - 4);
+  const free = x => !isSolid(toTile(x), row) && !isSolid(toTile(x + ENEMY.w), row);
+  const x = [place(-b.dir), place(b.dir)].find(free);
+  if (x === undefined) return;
+  enemies.push({ ...createWalker(x, bottom), dir: b.dir, minion: true });
+}
+function updateFireball() {
+  if (!fireball) return;
+  const f = fireball;
+  f.moved += BOSS.fire.speed;
+  if (moveX(f, f.dir * BOSS.fire.speed) || f.moved >= BOSS.fire.reach) fireball = null;
+}
+function clawBox(b) {
+  if (b.state !== 'claw') return null;
+  const { w, h, top } = BOSS.claw;
+  return { x: b.dir > 0 ? b.x + b.w : b.x - w, y: b.y + top, w, h };
+}
+function resolveBossCombat(b, p) {
+  if (!inBattle(b)) return;
+  const box = attackBox(p);
+  if (box && b.lastHitBy !== p.atk.id && overlap(box, b)) {
+    b.lastHitBy = p.atk.id;
+    b.hp -= ATTACK.damage;
+    b.flash = 6;
+    sfx('hit');
+    if (b.hp <= 0) {
+      setBossState(b, 'dying');
+      fireball = null;
+      return;
+    }
+    if (!b.healed && b.hp <= BOSS.heal.at) {
+      b.healed = true;
+      setBossState(b, 'heal');
+    }
+  }
+  if (p.invuln) return;
+  const claw = clawBox(b);
+  if (overlap(b, p) || (claw && overlap(claw, p))) {
+    hurtPlayer(p, BOSS.damage, centerX(p) < centerX(b) ? -1 : 1);
+  } else if (fireball && overlap(fireball, p)) {
+    hurtPlayer(p, BOSS.damage, fireball.dir);
+    fireball = null;
+  }
+}
+// 戦闘開始から撃破まで、見えない壁より左へは戻れない
+function applyBossWall(b, p) {
+  if (b && b.state !== 'wait' && p.x < b.wallX) p.x = b.wallX;
+}
+
 // ===== 1ステップ（1/60秒） =====
 function step() {
   sceneTime++;
@@ -614,8 +757,12 @@ function step() {
     setScene('pause');
   } else {
     updatePlayer(player);
+    applyBossWall(boss, player);
     enemies.forEach(updateEnemy);
+    if (boss) updateBoss(boss, player);
+    updateFireball();
     resolveCombat();
+    if (scene === 'play') resolveBossCombat(boss, player);
     if (scene === 'play') updateAnim(player);
     advanceAttack(player);
     updateSafePoint(player);
@@ -623,7 +770,11 @@ function step() {
     trails.forEach(t => t.life--);
     trails = trails.filter(t => t.life > 0);
     updateCamera();
-    if (scene === 'play' && overlap(player, goal)) setScene('clear');
+    goalMsg = tick(goalMsg);
+    if (scene === 'play' && overlap(player, goal)) {
+      if (!boss) setScene('clear');
+      else if (boss.state !== 'dying') goalMsg = 60;
+    }
   }
   pressed.clear();
 }
@@ -659,7 +810,7 @@ function prepareAssets() {
   const { naturalWidth: w, naturalHeight: h } = BG.img;
   BG.canvas = prerender(BG.img, [0, 0, w, h], Math.round(w * VIEW_H / h), VIEW_H);
   // 斬撃を受けた瞬間に光らせるための、白いシルエット
-  for (const s of [SHEETS.enemyWalk, SHEETS.enemyFly]) {
+  for (const s of [SHEETS.enemyWalk, SHEETS.enemyFly, SHEETS.boss]) {
     const { naturalWidth: sw, naturalHeight: sh } = s.img;
     s.white = prerender(s.img, [0, 0, sw, sh], sw, sh);
     const g = s.white.getContext('2d');
@@ -704,12 +855,15 @@ function drawWorld() {
   }
   for (const h of HINTS) text(h.text, h.x, h.y, 16, '#c9d3e6');
 
-  const g = goal;                       // 鳥居
+  const g = goal;                       // 鳥居（ボス撃破までは薄く表示）
+  ctx.globalAlpha = boss ? 0.45 : 1;
   rect('#d9482b', g.x + 10, g.y + 12, 12, g.h - 12);
   rect('#d9482b', g.x + g.w - 22, g.y + 12, 12, g.h - 12);
   rect('#d9482b', g.x - 8, g.y, g.w + 16, 14);
   rect('#d9482b', g.x + 2, g.y + 32, g.w - 4, 9);
+  ctx.globalAlpha = 1;
 
+  if (boss) drawBoss(boss);
   for (const e of enemies) {
     const sheet = e.fly ? 'enemyFly' : 'enemyWalk', fps = e.fly ? ANIM.flyFps : ANIM.walkFps;
     const frame = Math.floor(e.animT * fps / 60) % SHEETS[sheet].feet.length;
@@ -727,7 +881,88 @@ function drawWorld() {
   if (!(p.invuln && scene === 'play' && p.invuln % 8 < 4)) {
     drawSprite(p, p.dir, p.anim.sheet, p.anim.frame);
   }
+  if (fireball) drawFireball(fireball);
   ctx.restore();
+}
+function disc(color, x, y, r) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+function drawBoss(b) {
+  const x = centerX(b), foot = b.y + b.h;
+  if (b.state === 'heal') {                          // 足元から緑の光が立ちのぼる
+    const pulse = 0.5 + 0.2 * Math.sin(b.t / 4);
+    const glow = ctx.createRadialGradient(x, foot - 65, 10, x, foot - 65, 115);
+    glow.addColorStop(0, `rgba(150,255,130,${pulse + 0.2})`);
+    glow.addColorStop(1, 'rgba(90,255,110,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(x - 115, foot - 180, 230, 230);
+  }
+  const frame = b.state === 'claw' ? 1 : b.state === 'fire' ? 2 : 0;
+  if (b.state === 'dying') {
+    ctx.globalAlpha = 1 - b.t / BOSS.death;
+    drawSprite(b, b.dir, 'boss', 0, b.t % 8 < 4);
+    ctx.globalAlpha = 1;
+    return;
+  }
+  drawSprite(b, b.dir, 'boss', frame, b.flash > 0);
+  if (b.state === 'heal') {
+    for (let i = 0; i < 12; i++) {
+      const rise = (b.t * 2 + i * 37) % 150;
+      ctx.globalAlpha = 1 - rise / 150;
+      rect('#caffb0', x - 60 + i * 53 % 120, foot - rise, 5, 5);
+    }
+    ctx.globalAlpha = 1;
+  }
+  const box = clawBox(b);                            // 斬撃の光。実際に当たる範囲いっぱいに描く
+  if (box) {
+    const near = b.dir > 0 ? box.x : box.x + box.w, far = b.dir > 0 ? box.x + box.w : box.x;
+    const bulge = far + (far - near), bottom = box.y + box.h;   // 弧の先端がちょうど far に届く
+    ctx.globalAlpha = 0.9 - b.t / BOSS.claw.active * 0.4;
+    ctx.fillStyle = '#9dff7a';
+    ctx.beginPath();
+    ctx.moveTo(near, box.y);
+    ctx.quadraticCurveTo(bulge, box.y + box.h / 2, near, bottom);
+    ctx.quadraticCurveTo(bulge - (far - near) * 0.7, box.y + box.h / 2, near, box.y);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+}
+function drawFireball(f) {
+  const x = centerX(f), y = f.y + f.h / 2, flick = f.moved % 13 < 6 ? 1 : 0;
+  ctx.globalAlpha = 0.4;
+  disc('#4be35a', x - f.dir * 14, y, 9 + flick);
+  ctx.globalAlpha = 1;
+  disc('#1f8f3a', x, y, 13);
+  disc('#6dff6a', x, y, 10 + flick);
+  disc('#f2ffd8', x + f.dir * 2, y, 5);
+}
+// 登場カットイン：立ち絵と名前の帯
+function drawCutin(t) {
+  const top = 90, h = 200;
+  const slide = Math.max(0, 1 - t / 12) + Math.max(0, (t - (BOSS.intro - 10)) / 10);   // 入りと抜け
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, top, VIEW_W, h);
+  ctx.clip();
+  ctx.globalAlpha = 1 - Math.min(1, slide);
+  rect('rgba(6,28,18,0.88)', 0, top, VIEW_W, h);
+  rect('#6dff6a', 0, top, VIEW_W, 4);
+  rect('#6dff6a', 0, top + h - 4, VIEW_W, 4);
+  ctx.globalAlpha = 1;
+  const img = PORTRAIT.img, w = 250;
+  ctx.drawImage(img, 610 + slide * 400, top + 8, w, w * img.naturalHeight / img.naturalWidth);
+  text(BOSS.name, 330 - slide * 700, top + 122, 60, '#d6ffc4');
+  ctx.restore();
+}
+function drawBossHud(b) {
+  const w = 400, x = (VIEW_W - w) / 2;
+  text(BOSS.name, VIEW_W / 2, 492, 18, '#d6ffc4');
+  rect('#000', x - 2, 500, w + 4, 20);
+  rect('#6b2020', x, 502, w, 16);
+  rect(b.healed ? '#ffb13b' : '#59d957', x, 502, w * Math.max(0, b.hp) / BOSS.hp, 16);
 }
 function drawHud() {
   text('HP', 20, 37, 18, '#fff', 'left');
@@ -739,10 +974,11 @@ function drawPadCorner() {
   const label = padName ? `PAD: ${padName}${padStandard ? '' : '（非標準配列）'}` : 'PAD: 未接続';
   text(label, VIEW_W - 14, 24, 12, padName ? '#9fe8a8' : '#98a1b3', 'right', 420);
 }
-function drawOverlay(title, color, line) {
+function drawOverlay(title, color, line, note) {
   rect('rgba(0,0,0,0.6)', 0, 0, VIEW_W, VIEW_H);
   text(title, VIEW_W / 2, 250, 52, color);
-  text(line, VIEW_W / 2, 310, 20);
+  text(line, VIEW_W / 2, note ? 345 : 310, 20);
+  if (note) text(note, VIEW_W / 2, 302, 26, '#d6ffc4');
 }
 function drawTitle() {
   drawBackground(0);
@@ -774,9 +1010,12 @@ function draw() {
   else {
     drawBackground(camX);
     drawWorld();
+    if (boss && boss.state === 'intro') drawCutin(boss.t);
+    if (inBattle(boss) || (boss && boss.state === 'dying')) drawBossHud(boss);
+    if (goalMsg && scene === 'play') text('ボスを たおそう！', VIEW_W / 2, 200, 32, '#ffe27a');
     if (scene === 'pause') drawOverlay('ポーズ', '#fff', 'Enter ／ Start で再開　　R でリトライ');
     if (scene === 'gameover') drawOverlay('ゲームオーバー', '#ff5a4a', 'R ／ Start でリトライ');
-    if (scene === 'clear') drawOverlay('クリア！', '#ffe27a', 'R ／ Start でもう一度');
+    if (scene === 'clear') drawOverlay('クリア！', '#ffe27a', 'R ／ Start でもう一度', bossBeaten && `${BOSS.name}を たおした！`);
     drawHud();
   }
   drawPadCorner();
@@ -800,7 +1039,7 @@ function frame(now) {
 resetGame();
 rect('#0b0d12', 0, 0, VIEW_W, VIEW_H);
 text('読み込み中…', VIEW_W / 2, VIEW_H / 2, 22);
-Promise.all([...Object.values(SHEETS), ...Object.values(TILES), BG].map(loadImage)).then(() => {
+Promise.all([...Object.values(SHEETS), ...Object.values(TILES), BG, PORTRAIT].map(loadImage)).then(() => {
   prepareAssets();
   pressed.clear();                             // 読み込み中の入力は捨てる
   requestAnimationFrame(t => { lastTime = t; requestAnimationFrame(frame); });
