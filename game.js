@@ -1069,8 +1069,8 @@ function drawTitle() {
   const rows = [
     ['', 'キーボード', 'ゲームパッド'],
     ['移動', '← → ／ A D', '左スティック ／ 十字キー'],
-    ['ジャンプ', 'Z ／ K', 'B'],
-    ['斬撃', 'X ／ J', 'Y'],
+    ['ジャンプ', 'Z ／ K', 'B ／ A'],
+    ['斬撃', 'X ／ J', 'Y ／ X'],
     ['ダッシュ', 'C ／ L', 'R'],
     ['ポーズ', 'Enter', 'Start'],
     ['リトライ', 'R', 'Start（ゲームオーバー・クリア時）'],
@@ -1085,7 +1085,7 @@ function drawTitle() {
     ? `接続中のゲームパッド：${padName}${padStandard ? '' : '（非標準配列）'}`
     : 'ゲームパッド：未接続（接続してボタンを押すと認識します）';
   text(pad, VIEW_W / 2, 425, 16, padName ? '#9fe8a8' : '#98a1b3', 'center', 900);
-  if (sceneTime % 60 < 40) text('Enter ／ Z ／ Start ／ B でスタート', VIEW_W / 2, 485, 22);
+  if (sceneTime % 60 < 40) text('Enter ／ Z ／ Start ／ B（A）でスタート', VIEW_W / 2, 485, 22);
 }
 function draw() {
   if (scene === 'title') drawTitle();
