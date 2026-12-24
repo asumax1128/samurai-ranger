@@ -248,8 +248,8 @@ const KEYMAP = {
   KeyZ: 'jump', KeyK: 'jump', KeyX: 'attack', KeyJ: 'attack',
   KeyC: 'dash', KeyL: 'dash', Enter: 'pause', KeyR: 'retry',
 };
-// 任天堂配列：B（下）=0、Y（左）=2、R=5
-const PADMAP = { 14: 'left', 15: 'right', 0: 'jump', 2: 'attack', 5: 'dash', 9: 'pause' };
+// 任天堂・Xbox のどちらの配列でも効く：下=0・右=1 はジャンプ、左=2・上=3 は斬撃、R=5
+const PADMAP = { 14: 'left', 15: 'right', 0: 'jump', 1: 'jump', 2: 'attack', 3: 'attack', 5: 'dash', 9: 'pause' };
 const STICK_DEADZONE = 0.35;
 
 const keysDown = new Set();       // 押下中の KeyboardEvent.code
