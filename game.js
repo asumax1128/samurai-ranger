@@ -1,5 +1,5 @@
 'use strict';
-// サムライレンジャー 段階6：斬撃波（ゴールは仮の色ブロック）
+// サムライレンジャー 段階7：BGM（ゴールは仮の色ブロック）
 
 // ===== 調整用パラメータ（単位：px, フレーム, px/フレーム） =====
 const VIEW_W = 960, VIEW_H = 540, TILE = 48, STEP_MS = 1000 / 60;
@@ -249,8 +249,8 @@ const KEYMAP = {
   KeyZ: 'jump', KeyK: 'jump', KeyX: 'attack', KeyJ: 'attack',
   KeyC: 'dash', KeyL: 'dash', Enter: 'pause', KeyR: 'retry',
 };
-// 任天堂・Xbox のどちらの配列でも効く：下=0・右=1 はジャンプ、左=2・上=3 は斬撃、R=5
-const PADMAP = { 14: 'left', 15: 'right', 0: 'jump', 1: 'jump', 2: 'attack', 3: 'attack', 5: 'dash', 9: 'pause' };
+// 実機に合わせた割り当て：B=0・A=3 はジャンプ、X=2・Y=1 は斬撃、R=5
+const PADMAP = { 14: 'left', 15: 'right', 0: 'jump', 3: 'jump', 2: 'attack', 1: 'attack', 5: 'dash', 9: 'pause' };
 const STICK_DEADZONE = 0.35;
 
 const keysDown = new Set();       // 押下中の KeyboardEvent.code
@@ -304,8 +304,10 @@ function pollGamepads() {
     now.forEach(a => padHeld.add(a));
   }
   // 名前は最後に操作されたパッドを優先する
-  if (active) showPad(active.id, active.mapping === 'standard');
-  else if (!pads.size) showPad(null, true);
+  if (active) {
+    unlockAudio();
+    showPad(active.id, active.mapping === 'standard');
+  } else if (!pads.size) showPad(null, true);
   else if (![...pads.values()].some(p => p.id === padName)) {
     const p = pads.values().next().value;
     showPad(p.id, p.standard);
@@ -364,6 +366,97 @@ function sfx(name) {
   if (audio && audio.state === 'running') SFX[name]();
 }
 
+// ===== BGM =====
+const BGM = {
+  volume: 0.45, fade: 0.08,        // fade: 曲を切り替えるときに前の曲を消す秒数
+  tracks: {                        // [1回だけ鳴らすイントロ, ループ]。イントロなしは null
+    title: [null, 'title_loop'],
+    stage: ['stage_intro', 'stage_loop'],
+    boss: ['boss_intro', 'boss_loop'],
+    cleared: [null, 'stage_loop'],
+  },
+};
+const bgmUrl = name => `bgm/${name}.ogg`;
+const bgmData = {};                // 曲名 -> AudioBuffer。読めなかった曲は null
+let bgmKey = null;                 // 鳴らしている（読み込み待ちを含む）曲
+let bgmStop = null;                // 鳴っている曲を止める関数
+
+async function loadBgm(name) {
+  try {
+    if (location.protocol === 'file:') throw new Error('file: では fetch できない');
+    const res = await fetch(bgmUrl(name));
+    if (!res.ok) throw new Error(res.status);
+    // 素材と同じ 44100Hz でデコードし、長さを1サンプルも変えない
+    const buf = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(await res.arrayBuffer());
+    if (name.endsWith('_loop')) smoothLoop(buf);
+    bgmData[name] = buf;
+  } catch { bgmData[name] = null; }
+}
+// ループの終端10ミリ秒を先頭の値へなめらかに寄せ、継ぎ目の波形の段差（プチッという雑音）をなくす
+function smoothLoop(buf) {
+  const n = 441;
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const d = buf.getChannelData(c), last = d.length - 1, gap = d[0] - d[last];
+    for (let k = 0; k < n; k++) d[last - k] += gap * (1 + Math.cos(Math.PI * k / n)) / 2;
+  }
+}
+// いまの場面で鳴らす曲
+function wantedBgm() {
+  if (scene === 'title' || scene === 'gameover') return 'title';
+  if (!boss || boss.state === 'dying') return 'cleared';
+  return roomTime ? 'boss' : 'stage';
+}
+function updateBgm() {
+  if (!audio || audio.state !== 'running') return;
+  const key = wantedBgm();
+  if (key !== bgmKey) {
+    if (bgmStop) bgmStop();
+    bgmStop = null;
+    bgmKey = key;
+  }
+  const names = BGM.tracks[key];
+  if (bgmStop || names.some(n => n && bgmData[n] === undefined)) return;   // 再生中、または読み込み待ち
+  bgmStop = names.some(n => n && !bgmData[n]) ? playBgmElement(names) : playBgm(names);
+}
+// イントロの終わりとループの始まりを同じ時刻に予約し、切れ目をなくす
+function playBgm([intro, loop]) {
+  const g = audio.createGain(), sources = [];
+  g.gain.value = BGM.volume;
+  g.connect(audio.destination);
+  const start = (name, at, looping) => {
+    const src = audio.createBufferSource();
+    src.buffer = bgmData[name];
+    src.loop = looping;
+    src.connect(g);
+    src.start(at);
+    sources.push(src);
+    return at + src.buffer.duration;
+  };
+  let at = audio.currentTime + 0.05;
+  if (intro) at = start(intro, at, false);
+  start(loop, at, true);
+  return () => {
+    const t = audio.currentTime;
+    g.gain.setValueAtTime(BGM.volume, t);
+    g.gain.linearRampToValueAtTime(0, t + BGM.fade);
+    sources.forEach(src => src.stop(t + BGM.fade));
+  };
+}
+// index.html を直接開いたとき用の予備。ブラウザの制限で上の方法が使えず、継ぎ目がわずかに空く
+function playBgmElement(names) {
+  const list = names.filter(Boolean).map(name => {
+    const el = new Audio(bgmUrl(name));
+    el.volume = BGM.volume;
+    return el;
+  });
+  let stopped = false;
+  const play = i => { if (!stopped) list[i].play().catch(() => {}); };
+  list.at(-1).loop = true;
+  if (list.length > 1) list[0].onended = () => play(1);
+  play(0);
+  return () => { stopped = true; list.forEach(el => el.pause()); };
+}
+
 // ===== ゲーム状態 =====
 let scene = 'title';              // title / play / pause / down（倒れる演出） / gameover / clear
 let sceneTime = 0;
@@ -415,7 +508,11 @@ function createPlayer(x, y) {
   };
 }
 function setScene(name) { scene = name; sceneTime = 0; }
-function startPlay() { resetGame(); setScene('play'); }
+function startPlay() {
+  resetGame();
+  setScene('play');
+  bgmKey = null;                   // リトライでも曲をイントロから始める
+}
 // 入口を越えたらシャッターを閉める
 function updateRoom() {
   if (roomTime) roomTime++;
@@ -1145,6 +1242,7 @@ function drawTitle() {
     : 'ゲームパッド：未接続（接続してボタンを押すと認識します）';
   text(pad, VIEW_W / 2, 425, 16, padName ? '#9fe8a8' : '#98a1b3', 'center', 900);
   if (sceneTime % 60 < 40) text('Enter ／ Z ／ Start ／ B（A）でスタート', VIEW_W / 2, 485, 22);
+  text('BGM：hitoshi by Senses Circuit', VIEW_W - 14, VIEW_H - 14, 12, '#c9d3e6', 'right');
 }
 function draw() {
   if (scene === 'title') drawTitle();
@@ -1174,10 +1272,12 @@ function frame(now) {
     step();
     acc -= STEP_MS;
   }
+  updateBgm();
   draw();
   requestAnimationFrame(frame);
 }
 resetGame();
+new Set(Object.values(BGM.tracks).flat().filter(Boolean)).forEach(loadBgm);   // 完了を待たずにゲームは始まる
 rect('#0b0d12', 0, 0, VIEW_W, VIEW_H);
 text('読み込み中…', VIEW_W / 2, VIEW_H / 2, 22);
 Promise.all([...Object.values(SHEETS), ...Object.values(TILES), BG, PORTRAIT].map(loadImage)).then(() => {
