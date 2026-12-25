@@ -297,8 +297,9 @@ const KEYMAP = {
   ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
   KeyC: 'dash', KeyL: 'dash', Enter: 'pause', KeyR: 'retry',
 };
-// 実機に合わせた割り当て：B=0・A=3 はジャンプ、X=2・Y=1 は斬撃、R=5
-const PADMAP = { 12: 'up', 13: 'down', 14: 'left', 15: 'right', 0: 'jump', 3: 'jump', 2: 'attack', 1: 'attack', 5: 'dash', 9: 'pause' };
+// HORI製 Switch用パッドの報告順：A=0、B=1、X=2（割り当てなし）、Y=3、R=5、Start=9
+// special（必殺技）は予約だけで、まだどこからも使わない
+const PADMAP = { 12: 'up', 13: 'down', 14: 'left', 15: 'right', 0: 'special', 1: 'jump', 3: 'attack', 5: 'dash', 9: 'pause' };
 const STICK_DEADZONE = 0.35, STICK_DEADZONE_Y = 0.6;
 
 const keysDown = new Set();       // 押下中の KeyboardEvent.code
@@ -308,7 +309,7 @@ const pads = new Map();           // index -> { id, standard, held }
 let padName = null;               // 表示用。未接続なら null
 let padStandard = true;
 
-// 決定：Enter ／ Z ／ パッドの下ボタンなど
+// 決定：Enter ／ Z ／ パッドの B・Start
 const confirmed = () => pressed.has('jump') || pressed.has('pause');
 const held = a => padHeld.has(a) || [...keysDown].some(code => KEYMAP[code] === a);
 
@@ -1486,15 +1487,16 @@ function drawTitle() {
   const rows = [
     ['', 'キーボード', 'ゲームパッド'],
     ['移動', '← → ／ A D', '左スティック ／ 十字キー'],
-    ['ジャンプ', 'Z ／ K', 'B ／ A'],
-    ['斬撃', 'X ／ J', 'Y ／ X'],
+    ['ジャンプ', 'Z ／ K', 'B'],
+    ['斬撃', 'X ／ J', 'Y'],
     ['技（街で習得）', '↑ ↓ ＋ 斬撃', '↑ ↓ ＋ 斬撃'],
     ['ダッシュ', 'C ／ L', 'R'],
+    ['ひっさつわざ', '―', 'A（準備中）'],
     ['ポーズ', 'Enter', 'Start'],
     ['リトライ', 'R', 'Start（ゲームオーバー時）'],
   ];
   rows.forEach((row, i) => {
-    const y = 185 + i * 30, color = i ? '#fff' : '#98a1b3';
+    const y = 180 + i * 27, color = i ? '#fff' : '#98a1b3';
     text(row[0], 200, y, 17, '#ffe27a', 'left');
     text(row[1], 340, y, 17, color, 'left');
     text(row[2], 520, y, 17, color, 'left');
@@ -1503,7 +1505,7 @@ function drawTitle() {
     ? `接続中のゲームパッド：${padName}${padStandard ? '' : '（非標準配列）'}`
     : 'ゲームパッド：未接続（接続してボタンを押すと認識します）';
   text(pad, VIEW_W / 2, 425, 16, padName ? '#9fe8a8' : '#98a1b3', 'center', 900);
-  if (sceneTime % 60 < 40) text('Enter ／ Z ／ Start ／ B（A）でスタート', VIEW_W / 2, 485, 22);
+  if (sceneTime % 60 < 40) text('Enter ／ Z ／ Start ／ B でスタート', VIEW_W / 2, 485, 22);
   text('BGM：hitoshi by Senses Circuit', VIEW_W - 14, VIEW_H - 14, 12, '#c9d3e6', 'right');
 }
 // ステージ選択：横一列の道と3つの拠点
@@ -1529,7 +1531,7 @@ function drawMap() {
   const node = MAP_NODES[mapIndex];
   const hop = Math.abs(Math.sin(sceneTime / 14)) * 6;
   drawSprite({ x: node.x, y: y - 54 - hop, w: 0, h: 0 }, 1, 'idle', Math.floor(sceneTime * ANIM.idleFps / 60) % 4);
-  text(node.open() ? '← → で えらぶ　　Enter ／ Z ／ B（A）で はいる' : node.hint, VIEW_W / 2, 488, 20, node.open() ? '#fff' : '#ffb13b');
+  text(node.open() ? '← → で えらぶ　　Enter ／ Z ／ B で はいる' : node.hint, VIEW_W / 2, 488, 20, node.open() ? '#fff' : '#ffb13b');
   text('データをけす（キーボードX）', 14, VIEW_H - 12, 12, '#c9d3e6', 'left');
   if (erasing) drawOverlay('データを けしますか？', '#ff5a4a', 'Enter ／ Z で けす　　X で やめる', 'おぼえた技と クリアの記録が なくなります');
 }
@@ -1609,15 +1611,15 @@ function draw() {
   else if (scene === 'map') drawMap();
   else if (area === 'town') {
     drawTown();
-    if (scene === 'pause') drawOverlay('ポーズ', '#fff', 'Enter ／ Start で再開　　X ／ Y でステージ選択へ');
+    if (scene === 'pause') drawOverlay('ポーズ', '#fff', 'Enter ／ Start で再開　　X（パッドは Y）でステージ選択へ');
   } else {
     drawBackground(camX);
     drawWorld();
     if (boss && boss.state === 'intro') drawCutin(boss.t);
     if (inBattle(boss) || (boss && boss.state === 'dying')) drawBossHud(boss);
-    if (scene === 'pause') drawOverlay('ポーズ', '#fff', 'Enter ／ Start で再開　　R でリトライ　　X ／ Y でステージ選択へ');
+    if (scene === 'pause') drawOverlay('ポーズ', '#fff', 'Enter ／ Start で再開　　R でリトライ　　X（パッドは Y）でステージ選択へ');
     if (scene === 'gameover') drawOverlay('ゲームオーバー', '#ff5a4a', 'R ／ Start でリトライ');
-    if (scene === 'clear') drawOverlay(area === 'boss' ? 'ボスを たおした！' : 'ステージ1 クリア！', '#ffe27a', 'Enter ／ Z ／ B（A）でステージ選択へ');
+    if (scene === 'clear') drawOverlay(area === 'boss' ? 'ボスを たおした！' : 'ステージ1 クリア！', '#ffe27a', 'Enter ／ Z ／ B でステージ選択へ');
     drawHud();
   }
   drawPadCorner();
