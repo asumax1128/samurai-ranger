@@ -1,5 +1,5 @@
 'use strict';
-// サムライレンジャー 段階7：BGM（ゴールは仮の色ブロック）
+// サムライレンジャー 段階7：ステージ選択・街・技の習得
 
 // ===== 調整用パラメータ（単位：px, フレーム, px/フレーム） =====
 const VIEW_W = 960, VIEW_H = 540, TILE = 48, STEP_MS = 1000 / 60;
@@ -28,6 +28,13 @@ const ATTACK = {
   damage: 1,
 };
 const WAVE = { speed: 6, reach: 120, w: 34, h: 40 };   // 斬撃波。reach は発射位置からの最大飛距離、ダメージは斬撃と同じ
+const DIVE = {                   // ↓突き
+  speed: 16, w: 30, h: 36,       // 落下速度と、足元の下に出る剣先の判定
+  bounce: -6.5,                  // 敵に当たったときの跳ね返り
+  land: 14, recover: 8,          // 着地ポーズ（衝撃判定が出る）→ 硬直
+  shockW: 76, shockH: 28,
+};
+const RISE = { vel: -11, moveSpeed: 1.6, w: 64, h: 70, above: 36 };   // ↑斬り。above: 頭上に出る判定の高さ
 const HURT = { maxHp: 10, invuln: 60, stun: 18, knockX: 4.5, knockY: -6, pitDamage: 2 };
 const ENEMY = { hp: 3, speed: 1.2, damage: 1, stun: 18, knock: 1.5, w: 36, h: 38 };
 const FLYER = {
@@ -50,11 +57,37 @@ const BOSS = {
 };
 
 const ROOM = {                   // ボス部屋（最終スクリーン）
-  col: 100,                      // シャッターの列。部屋の左端でもある
+  col: 100,                      // シャッターの列。部屋の左端で、ステージ1はこの手前まで
   closeX: 4896,                  // プレイヤーの中心がここを越えたら閉まる
   dropTime: 16,                  // シャッターが下りる見た目の時間（当たり判定は即座に固体）
-  panTime: 24,                   // カメラが部屋の固定位置へ動く時間
 };
+
+const TOWN = {                   // 街。座標は画面と同じ（スクロールなし）
+  floor: 500, startX: 100, exitX: 32,
+  masterX: 600, talkRange: 90,   // 師匠の位置と、話しかけられる距離（中心どうし）
+  learnTime: 120,                // 「おぼえた！」の表示時間
+  talkBox: 132, panTime: 10,     // 会話枠の高さ。会話中はこのぶん街を上へずらし、二人が枠に隠れないようにする
+};
+const CLEAR_TIME = 180;          // クリア表示から自動でステージ選択へ戻るまで
+
+// ===== セーブ =====
+const SAVE_KEY = 'samuraiRangerSaveV1';
+const SAVE_FLAGS = ['dive', 'rise', 'stageClear', 'bossClear'];
+const save = {};
+function loadSave() {
+  let data = null;
+  try { data = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch { /* 保存できない環境、または壊れたデータ */ }
+  for (const f of SAVE_FLAGS) save[f] = data?.[f] === true;
+}
+function writeSave() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { /* 保存できなくても遊べる */ }
+}
+function setFlag(name) { save[name] = true; writeSave(); }
+function eraseSave() {
+  for (const f of SAVE_FLAGS) save[f] = false;
+  writeSave();
+}
+loadSave();
 
 // ===== ステージ =====
 // # = 足場  P = 開始位置  E = 歩行ザコ  F = 飛行ドローン  B = ボス  G = ゴール
@@ -116,7 +149,7 @@ const SCREENS = [
     '########....########',
     '########....########',
   ],
-  [ // 5: 飛び石
+  [ // 5: 飛び石、ゴールの鳥居
     '....................',
     '....................',
     '....................',
@@ -126,11 +159,11 @@ const SCREENS = [
     '.........F..........',
     '....................',
     '...........###......',
-    '......###...........',
+    '......###........G..',
     '####............####',
     '####............####',
   ],
-  [ // 6: ボス部屋（左端にシャッター）、ゴール
+  [ // 6: ボス部屋（左端にシャッター）。ステージ1からは入れない
     '....................',
     '....................',
     '....................',
@@ -140,7 +173,7 @@ const SCREENS = [
     '....................',
     '....................',
     '....................',
-    '....##.......B...G..',
+    '....##.......B......',
     '####################',
     '####################',
   ],
@@ -157,7 +190,8 @@ const HINTS = [
 const isTile = (c, r) => r >= 0 && r < ROWS && STAGE[r][c] === '#';
 function isSolid(c, r) {
   if (c < 0 || c >= COLS) return true;    // 左右の端は壁
-  if (roomTime && c === ROOM.col) return true;   // 閉まったシャッター
+  if (area === 'stage' && c >= ROOM.col) return true;   // ステージ1ではシャッターは閉じたまま
+  if (area === 'boss' && (c < ROOM.col || (roomTime && c === ROOM.col))) return true;
   if (r < 0 || r >= ROWS) return false;   // 上は開放、下は落下
   return isTile(c, r);
 }
@@ -168,6 +202,11 @@ const EPS = 0.001;
 function moveX(o, dx) {
   o.x += dx;
   if (!dx) return false;
+  if (area === 'town') {                  // 右端は壁。左端はステージ選択への出口
+    if (o.x + o.w <= VIEW_W) return false;
+    o.x = VIEW_W - o.w;
+    return true;
+  }
   const c = toTile(dx > 0 ? o.x + o.w - EPS : o.x);
   for (let r = toTile(o.y); r <= toTile(o.y + o.h - EPS); r++) {
     if (isSolid(c, r)) {
@@ -180,6 +219,10 @@ function moveX(o, dx) {
 function moveY(o, dy) {
   o.y += dy;
   o.onGround = false;
+  if (area === 'town') {
+    if (o.y + o.h >= TOWN.floor) { o.y = TOWN.floor - o.h; o.vy = 0; o.onGround = true; }
+    return;
+  }
   const r = toTile(dy > 0 ? o.y + o.h - EPS : o.y);
   for (let c = toTile(o.x); c <= toTile(o.x + o.w - EPS); c++) {
     if (isSolid(c, r)) {
@@ -203,6 +246,7 @@ const SPRITE_SCALE = 0.4;
 // feet:  各コマの足元中央のx（セル内、実測値）。当たり判定の中央に合わせて体の横ぶれを防ぐ
 // base:  当たり判定の底辺（enemyFly だけは中心）に合わせるセル内のy
 // faces: 原画の向き。1=右向き、-1=左向き
+// scale: 表示倍率。省略時は SPRITE_SCALE
 const SHEETS = {
   run:    { src: 'assets/hero-run.png',     w: 222, h: 236, base: 228, faces: 1, feet: [92, 109, 114, 92, 114, 111] },
   idle:   { src: 'assets/hero-idle.png',    w: 145, h: 236, base: 228, faces: 1, feet: [73, 73, 73, 73] },
@@ -211,6 +255,8 @@ const SHEETS = {
   jump:   { src: 'assets/hero-jump.png',    w: 182, h: 236, base: 228, faces: 1, feet: [95, 70, 95] },
   hurt:   { src: 'assets/hero-hurt.png',    w: 264, h: 236, base: 228, faces: 1, feet: [150, 132, 132] },
   dash:   { src: 'assets/hero-dash.png',    w: 237, h: 206, base: 198, faces: 1, feet: [147, 146] },
+  skills: { src: 'assets/hero-skills.png',  w: 192, h: 224, base: 216, faces: 1, feet: [96, 96, 96], scale: 0.43 },   // ↓突き、着地、↑斬り
+  master: { src: 'assets/npc-master.png',   w: 142, h: 224, base: 216, faces: -1, feet: [70, 71, 70] },               // 腕組み、教える、うなずく
   enemyWalk: { src: 'assets/enemy-walk.png', w: 179, h: 191, base: 183, faces: 1, feet: [80, 92, 80, 91] },
   enemyFly:  { src: 'assets/enemy-fly.png',  w: 174, h: 166, base: 83, faces: -1, feet: [90, 91] },
   boss:   { src: 'assets/boss-recycle.png', w: 333, h: 368, base: 360, faces: -1, feet: [168, 182, 195] },
@@ -224,6 +270,7 @@ const TILES = {
 };
 const PORTRAIT = { src: 'assets/boss-recycle-portrait.png' };
 const BG = { src: 'assets/stage-bg3.jpg', parallax: 0.3 };
+const TOWN_BG = { src: 'assets/town-bg.jpg' };
 const ANIM = {
   idleFps: 4, runFps: 9, walkFps: 6, flyFps: 10,
   slashStarts: [0, 4, 7, 11],
@@ -247,11 +294,12 @@ function loadImage(asset) {
 const KEYMAP = {
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
   KeyZ: 'jump', KeyK: 'jump', KeyX: 'attack', KeyJ: 'attack',
+  ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
   KeyC: 'dash', KeyL: 'dash', Enter: 'pause', KeyR: 'retry',
 };
 // 実機に合わせた割り当て：B=0・A=3 はジャンプ、X=2・Y=1 は斬撃、R=5
-const PADMAP = { 14: 'left', 15: 'right', 0: 'jump', 3: 'jump', 2: 'attack', 1: 'attack', 5: 'dash', 9: 'pause' };
-const STICK_DEADZONE = 0.35;
+const PADMAP = { 12: 'up', 13: 'down', 14: 'left', 15: 'right', 0: 'jump', 3: 'jump', 2: 'attack', 1: 'attack', 5: 'dash', 9: 'pause' };
+const STICK_DEADZONE = 0.35, STICK_DEADZONE_Y = 0.6;
 
 const keysDown = new Set();       // 押下中の KeyboardEvent.code
 let padHeld = new Set();          // 押下中のアクション（全パッド合算）
@@ -260,6 +308,8 @@ const pads = new Map();           // index -> { id, standard, held }
 let padName = null;               // 表示用。未接続なら null
 let padStandard = true;
 
+// 決定：Enter ／ Z ／ パッドの下ボタンなど
+const confirmed = () => pressed.has('jump') || pressed.has('pause');
 const held = a => padHeld.has(a) || [...keysDown].some(code => KEYMAP[code] === a);
 
 addEventListener('keydown', e => {
@@ -271,6 +321,7 @@ addEventListener('keydown', e => {
   if (e.repeat) return;
   keysDown.add(e.code);
   pressed.add(action);
+  if (e.code === 'KeyX') pressed.add('erase');     // データ初期化はキーボードだけ
 });
 addEventListener('keyup', e => keysDown.delete(e.code));
 addEventListener('pointerdown', unlockAudio);
@@ -295,6 +346,8 @@ function pollGamepads() {
     for (const i in PADMAP) if (p.buttons[i] && p.buttons[i].pressed) now.add(PADMAP[i]);
     if (p.axes[0] < -STICK_DEADZONE) now.add('left');
     if (p.axes[0] > STICK_DEADZONE) now.add('right');
+    if (p.axes[1] < -STICK_DEADZONE_Y) now.add('up');
+    if (p.axes[1] > STICK_DEADZONE_Y) now.add('down');
     const prev = pads.get(p.index);
     // 認識のために押された最初のボタンは「押した瞬間」として扱わない
     if (prev && prev.id === p.id) {
@@ -323,19 +376,19 @@ function unlockAudio() {
   if (!audio) audio = new AC();
   if (audio.state !== 'running') audio.resume().catch(() => {});
 }
-function envelope(vol, dur) {
-  const g = audio.createGain(), t = audio.currentTime;
+function envelope(vol, dur, delay = 0) {
+  const g = audio.createGain(), t = audio.currentTime + delay;
   g.gain.setValueAtTime(vol, t);
   g.gain.exponentialRampToValueAtTime(0.001, t + dur);
   g.connect(audio.destination);
   return g;
 }
-function tone(type, from, to, dur, vol) {
-  const o = audio.createOscillator(), t = audio.currentTime;
+function tone(type, from, to, dur, vol, delay = 0) {
+  const o = audio.createOscillator(), t = audio.currentTime + delay;
   o.type = type;
   o.frequency.setValueAtTime(from, t);
   o.frequency.exponentialRampToValueAtTime(to, t + dur);
-  o.connect(envelope(vol, dur));
+  o.connect(envelope(vol, dur, delay));
   o.start(t);
   o.stop(t + dur);
 }
@@ -360,6 +413,8 @@ const SFX = {
   hit: () => tone('square', 340, 110, 0.07, 0.12),
   hurt: () => tone('sawtooth', 130, 85, 0.15, 0.2),
   kill: () => { noise('lowpass', 2400, 200, 0.28, 0.3); tone('triangle', 300, 50, 0.28, 0.18); },
+  quake: () => { noise('lowpass', 900, 90, 0.25, 0.4); tone('triangle', 140, 45, 0.2, 0.25); },
+  learn: () => [523, 659, 784, 1047].forEach((f, i) => tone('square', f, f, i < 3 ? 0.14 : 0.7, 0.09, i * 0.13)),
   bossKill: () => { noise('lowpass', 3000, 70, 1.4, 0.55); tone('triangle', 240, 28, 1.4, 0.35); },
 };
 function sfx(name) {
@@ -402,9 +457,9 @@ function smoothLoop(buf) {
 }
 // いまの場面で鳴らす曲
 function wantedBgm() {
-  if (scene === 'title' || scene === 'gameover') return 'title';
-  if (!boss || boss.state === 'dying') return 'cleared';
-  return roomTime ? 'boss' : 'stage';
+  if (['title', 'map', 'gameover'].includes(scene) || area === 'town') return 'title';
+  if (area === 'stage') return 'stage';
+  return !boss || boss.state === 'dying' ? 'cleared' : 'boss';
 }
 function updateBgm() {
   if (!audio || audio.state !== 'running') return;
@@ -458,23 +513,27 @@ function playBgmElement(names) {
 }
 
 // ===== ゲーム状態 =====
-let scene = 'title';              // title / play / pause / down（倒れる演出） / gameover / clear
+let scene = 'title';              // title / map / play / pause / down（倒れる演出） / gameover / clear
 let sceneTime = 0;
+let area = 'stage';               // 入っている場所：town / stage / boss
 let player, enemies, goal, trails, camX;
-let boss;                         // 撃破後（またはボスのいないステージ）は null
-let bossBeaten, fireball, goalMsg;
+let boss;                         // ボス部屋以外と、撃破後は null
+let fireball;
+let talk;                         // 師匠との会話。会話中でなければ null
+let talkPan = 0;                  // 会話枠の出ぐあい（0〜1）。表示専用
 let waves;                        // 飛んでいる斬撃波
 let roomTime = 0;                 // シャッターが閉まってからのフレーム数。0 なら開いている
-let panFrom = 0;                  // 閉まった瞬間のカメラ位置
 
 function resetGame() {
   enemies = [];
   trails = [];
   waves = [];
-  boss = fireball = null;
-  bossBeaten = false;
-  goalMsg = roomTime = 0;
+  boss = fireball = goal = talk = null;
+  roomTime = talkPan = 0;
+  if (area === 'town') player = createPlayer(TOWN.startX, TOWN.floor - 44);
+  if (area === 'boss') player = createPlayer(ROOM.col * TILE + 10, 10 * TILE - 44);   // 開いたシャッターの下
   STAGE.forEach((row, r) => [...row].forEach((ch, c) => {
+    if (area !== (c < ROOM.col ? 'stage' : 'boss')) return;
     const x = c * TILE, bottom = (r + 1) * TILE;
     if (ch === 'P') player = createPlayer(x + 10, bottom - 44);
     if (ch === 'E') enemies.push(createWalker(x + 6, bottom));
@@ -503,6 +562,8 @@ function createPlayer(x, y) {
     coyote: 0, jumpBuf: 0, jumping: false,
     dash: 0, dashCd: 0, dashBuf: 0, airDashUsed: false,
     atk: null, atkBuf: 0, combo: 0, comboTimer: 0,
+    skill: null,                   // 出している技：{ kind: 'dive' / 'rise', phase, t, hits }
+    diveUsed: false, riseUsed: false,   // 着地するまで、次の↓突き／すべての斬撃を出せない
     safeX: x, safeY: y,
     anim: { sheet: 'idle', frame: 0, t: 0, land: 0, wasAir: false },   // 表示専用。挙動には使わない
   };
@@ -511,20 +572,79 @@ function setScene(name) { scene = name; sceneTime = 0; }
 function startPlay() {
   resetGame();
   setScene('play');
-  bgmKey = null;                   // リトライでも曲をイントロから始める
+  if (area !== 'town') bgmKey = null;   // リトライでも曲をイントロから始める。街はタイトル曲を流したまま
 }
 // 入口を越えたらシャッターを閉める
 function updateRoom() {
   if (roomTime) roomTime++;
-  else if (centerX(player) > ROOM.closeX) { roomTime = 1; panFrom = camX; }
+  else if (area === 'boss' && centerX(player) > ROOM.closeX) roomTime = 1;
 }
 function updateCamera() {
-  if (roomTime) {
-    const t = Math.min(1, roomTime / ROOM.panTime);
-    camX = panFrom + (ROOM.col * TILE - panFrom) * t * (2 - t);
+  if (area === 'town') camX = 0;
+  else if (area === 'boss') camX = ROOM.col * TILE;
+  else camX = Math.max(0, Math.min((ROOM.col + 1) * TILE - VIEW_W, centerX(player) - VIEW_W / 2));   // 右端は閉じたシャッター
+}
+// クリアを保存して、クリア表示へ
+function clearArea(flag) {
+  setFlag(flag);
+  setScene('clear');
+}
+
+// ===== ステージ選択 =====
+const MAP_NODES = [
+  { area: 'town', name: '街', x: 200, open: () => true },
+  { area: 'stage', name: 'ステージ1', x: 480, open: () => save.dive, clear: 'stageClear', hint: '街で 師匠に 技をならうと ひらくよ' },
+  { area: 'boss', name: 'ボス', x: 760, open: () => save.stageClear, clear: 'bossClear', hint: 'ステージ1を クリアすると ひらくよ' },
+];
+let mapIndex = 0;
+let erasing = false;               // データ初期化の確認中
+function updateMap() {
+  if (erasing) {
+    if (confirmed()) { eraseSave(); mapIndex = 0; erasing = false; }
+    else if (pressed.has('erase')) erasing = false;
     return;
   }
-  camX = Math.max(0, Math.min(STAGE_W - VIEW_W, player.x + player.w / 2 - VIEW_W / 2));
+  if (pressed.has('erase')) { erasing = true; return; }
+  const move = (pressed.has('right') ? 1 : 0) - (pressed.has('left') ? 1 : 0);
+  mapIndex = Math.max(0, Math.min(MAP_NODES.length - 1, mapIndex + move));
+  const node = MAP_NODES[mapIndex];
+  if (confirmed() && node.open()) { area = node.area; startPlay(); }
+}
+
+// ===== 街 =====
+const nearMaster = () => area === 'town' && Math.abs(centerX(player) - TOWN.masterX) <= TOWN.talkRange;
+const SKILL_NAMES = { dive: '↓突き', rise: '↑斬り' };
+function masterTalk() {
+  if (!save.dive) return { learn: 'dive', lines: [
+    'よく来た、サムライレンジャー。',
+    'わしが技を教えよう。空中にいるとき、↓をおしながら斬ると まっすぐ下に突き出す『↓突き』じゃ。',
+    '高いところから 敵の頭をねらうのじゃぞ。',
+  ] };
+  if (save.rise) return { lines: ['もう教える技はない。あとは実戦あるのみじゃ。'] };
+  if (!save.bossClear) return { lines: [
+    '↓突きは うまく使えておるか？',
+    'ステージの先で待つボスを倒せば、次の技を教えよう。',
+  ] };
+  return { learn: 'rise', lines: [
+    'おお、ボスを倒したか！',
+    '約束じゃ。地上で ↑をおしながら斬る『↑斬り』を教えよう。真上に斬り上げる技じゃ。',
+  ] };
+}
+function startTalk() {
+  talk = { ...masterTalk(), i: 0, learnT: 0 };       // learnT: 「おぼえた！」を出してからのフレーム数
+  stopActions(player);
+  player.vx = 0;
+  player.dir = centerX(player) < TOWN.masterX ? 1 : -1;
+  trails = [];
+  waves = [];
+}
+function updateTalk() {
+  if (talk.learnT) {
+    if (++talk.learnT > TOWN.learnTime) { setFlag(talk.learn); talk = null; }
+  } else if ((confirmed() || pressed.has('up')) && ++talk.i >= talk.lines.length) {
+    if (talk.learn) { talk.learnT = 1; sfx('learn'); }
+    else talk = null;
+  }
 }
 
 // ===== プレイヤー =====
@@ -545,6 +665,64 @@ function attackBox(p) {
     w: ATTACK.reach, h: ATTACK.height,
   };
 }
+// ↓突き：剣先を下に急降下し、敵に当たれば跳ね、地面に着けば前方へ衝撃を出す
+function startDive(p) {
+  p.skill = { kind: 'dive', phase: 'fall', t: 0, hits: new Set() };
+  p.diveUsed = true;
+  p.atkBuf = p.coyote = 0;
+  p.jumping = false;
+  sfx('slash');
+}
+// ↑斬り：上昇している間、前方から頭上までを斬る
+function startRise(p) {
+  p.skill = { kind: 'rise', t: 0, hits: new Set() };
+  p.riseUsed = true;
+  p.atkBuf = p.coyote = p.combo = p.comboTimer = 0;
+  p.vy = RISE.vel;
+  p.onGround = false;
+  sfx('slash');
+}
+// 技の動き。技が続いている間は true
+function updateSkill(p, input) {
+  const k = p.skill;
+  k.t++;
+  if (k.kind === 'rise') {
+    p.vx = input * RISE.moveSpeed;
+    moveX(p, p.vx);
+    applyGravity(p);
+    if (p.vy >= 0) p.skill = null;                   // 頂点（または天井）で終わり
+    return true;
+  }
+  p.vx = 0;
+  if (k.phase === 'fall') {
+    p.vy = DIVE.speed;
+    moveY(p, p.vy);
+    if (p.onGround) {
+      p.skill = { kind: 'dive', phase: 'land', t: 0, hits: new Set() };
+      sfx('quake');
+    }
+    return true;
+  }
+  if (k.t >= DIVE.land) k.phase = 'recover';
+  if (k.t >= DIVE.land + DIVE.recover) { p.skill = null; return false; }
+  applyGravity(p);
+  return true;
+}
+function skillBox(p) {
+  const k = p.skill;
+  if (!k || k.phase === 'recover') return null;
+  if (k.kind === 'rise') {
+    return { x: p.dir > 0 ? centerX(p) : centerX(p) - RISE.w, y: p.y - RISE.above, w: RISE.w, h: RISE.h };
+  }
+  if (k.phase === 'fall') return { x: centerX(p) - DIVE.w / 2, y: p.y + p.h, w: DIVE.w, h: DIVE.h };
+  return { x: p.dir > 0 ? p.x + p.w : p.x - DIVE.shockW, y: p.y + p.h - DIVE.shockH, w: DIVE.shockW, h: DIVE.shockH };
+}
+// 敵との判定が終わった後に、↓突きが当たっていれば跳ねる
+function bounceDive(p) {
+  if (p.skill?.phase !== 'fall' || !p.skill.hits.size) return;
+  p.skill = null;
+  p.vy = DIVE.bounce;
+}
 // 斬撃波を進め、斬撃の判定が出る瞬間に新しい1発を放つ
 function updateWaves(p) {
   for (const w of waves) {
@@ -562,9 +740,9 @@ function updateWaves(p) {
   clearWaves();
 }
 function clearWaves() { waves = waves.filter(w => !w.dead); }
-// 近接の斬撃と斬撃波が target に新しく当たった数と、押す向き。1振りにつき同じ相手へは1度だけ
+// 近接の斬撃・技・斬撃波が target に新しく当たった数と、押す向き。1振りにつき同じ相手へは1度だけ
 function slashHits(target) {
-  const box = attackBox(player), res = { count: 0, dir: 0 };
+  const box = attackBox(player), tech = skillBox(player), res = { count: 0, dir: 0 };
   const hit = (hits, dir) => {
     if (hits.has(target)) return;
     hits.add(target);
@@ -572,6 +750,7 @@ function slashHits(target) {
     res.dir = dir;
   };
   if (box && overlap(box, target)) hit(player.atk.hits, player.dir);
+  if (tech && overlap(tech, target)) hit(player.skill.hits, player.dir);
   for (const w of waves) {
     if (w.dead || !overlap(w, target)) continue;
     w.dead = true;
@@ -579,15 +758,18 @@ function slashHits(target) {
   }
   return res;
 }
+function stopActions(p) {
+  p.dash = p.atkBuf = p.jumpBuf = p.dashBuf = p.combo = p.comboTimer = 0;
+  p.atk = p.skill = null;
+  p.jumping = false;
+}
 function hurtPlayer(p, damage, dir) {
   p.hp = Math.max(0, p.hp - damage);
   p.invuln = HURT.invuln;
   p.stun = HURT.stun;
   p.vx = dir * HURT.knockX;
   p.vy = HURT.knockY;
-  p.dash = p.atkBuf = p.jumpBuf = p.dashBuf = p.combo = p.comboTimer = 0;
-  p.atk = null;
-  p.jumping = false;
+  stopActions(p);
   sfx('hurt');
   if (p.hp === 0) setScene('down');
 }
@@ -601,7 +783,7 @@ function updatePlayer(p) {
   p.dashBuf = pressed.has('dash') ? PHYS.dashBuffer : tick(p.dashBuf);
   p.atkBuf = pressed.has('attack') ? ATTACK.buffer : tick(p.atkBuf);
   p.coyote = p.onGround ? PHYS.coyote : tick(p.coyote);
-  if (p.onGround) p.airDashUsed = false;
+  if (p.onGround) p.airDashUsed = p.diveUsed = p.riseUsed = false;
 
   if (p.stun > 0) {
     p.stun--;
@@ -611,6 +793,7 @@ function updatePlayer(p) {
   }
 
   const input = (held('right') ? 1 : 0) - (held('left') ? 1 : 0);
+  if (p.skill && updateSkill(p, input)) return;
 
   // ダッシュ（攻撃をキャンセルできる）
   if (p.dashBuf && !p.dash && !p.dashCd && (p.onGround || !p.airDashUsed)) {
@@ -637,9 +820,12 @@ function updatePlayer(p) {
     p.jumping = false;
   }
 
-  if (p.atkBuf && !p.atk && !p.dash) {
+  if (p.atkBuf && !p.atk && !p.dash && !p.riseUsed) {
     if (input) p.dir = input;
-    startAttack(p);
+    if (save.dive && !p.onGround && !p.diveUsed && held('down')) startDive(p);
+    else if (save.rise && p.onGround && held('up')) startRise(p);
+    else startAttack(p);
+    if (p.skill) { updateSkill(p, input); return; }
   }
 
   // 横移動
@@ -685,7 +871,10 @@ function updateAnim(p) {
   else a.land = tick(a.land);
   a.wasAir = !p.onGround;
 
-  if (p.atk) {
+  if (p.skill) {
+    if (p.skill.phase === 'recover') still('jump', 2);
+    else still('skills', p.skill.kind === 'rise' ? 2 : p.skill.phase === 'fall' ? 0 : 1);
+  } else if (p.atk) {
     still(p.atk.step === 2 ? 'slashB' : 'slash', ANIM.slashStarts.findLastIndex(start => p.atk.t >= start));
   } else if (p.stun) still('hurt', 0);
   else if (Math.abs(p.vx) === PHYS.dashSpeed) still('dash', dashFrame(PHYS.dashTime - p.dash - 1));   // ダッシュ中
@@ -807,7 +996,7 @@ function updateBoss(b, p) {
     return;
   }
   if (b.state === 'dying') {
-    if (b.t >= BOSS.death) { boss = null; bossBeaten = true; }
+    if (b.t >= BOSS.death) boss = null;
     return;
   }
   if (gap) b.dir = Math.sign(gap);
@@ -908,15 +1097,27 @@ function resolveBossCombat(b, p) {
 // ===== 1ステップ（1/60秒） =====
 function step() {
   sceneTime++;
+  talkPan = Math.max(0, Math.min(1, talkPan + (talk && !talk.learnT ? 1 : -1) / TOWN.panTime));
   const start = pressed.has('pause');
   if (scene === 'title') {
-    if (start || pressed.has('jump')) startPlay();
+    if (confirmed()) setScene('map');
+  } else if (scene === 'map') {
+    updateMap();
   } else if (scene === 'pause') {
     if (start) setScene('play');
+    else if (pressed.has('attack')) setScene('map');
     else if (pressed.has('retry')) startPlay();
-  } else if (scene === 'gameover' || scene === 'clear') {
+  } else if (scene === 'gameover') {
     if (pressed.has('retry') || (start && sceneTime > 30)) startPlay();
-  } else if (pressed.has('retry')) {
+  } else if (scene === 'clear') {
+    if (sceneTime >= CLEAR_TIME || (confirmed() && sceneTime > 30)) setScene('map');
+  } else if (talk) {
+    updateTalk();
+    updateAnim(player);
+  } else if (nearMaster() && player.onGround && (confirmed() || pressed.has('up'))) {
+    startTalk();
+    updateAnim(player);
+  } else if (pressed.has('retry') && area !== 'town') {
     startPlay();
   } else if (scene === 'down') {
     enemies.forEach(updateEnemy);
@@ -936,6 +1137,7 @@ function step() {
     resolveCombat();
     if (scene === 'play') resolveBossCombat(boss, player);
     clearWaves();
+    bounceDive(player);
     if (scene === 'play') updateAnim(player);
     advanceAttack(player);
     updateSafePoint(player);
@@ -943,10 +1145,10 @@ function step() {
     trails.forEach(t => t.life--);
     trails = trails.filter(t => t.life > 0);
     updateCamera();
-    goalMsg = tick(goalMsg);
-    if (scene === 'play' && overlap(player, goal)) {
-      if (!boss) setScene('clear');
-      else if (boss.state !== 'dying') goalMsg = 60;
+    if (scene === 'play') {
+      if (area === 'town' && player.x < TOWN.exitX) setScene('map');
+      if (area === 'stage' && overlap(player, goal)) clearArea('stageClear');
+      if (area === 'boss' && !boss) clearArea('bossClear');
     }
   }
   pressed.clear();
@@ -982,6 +1184,7 @@ function prepareAssets() {
   for (const t of Object.values(TILES)) t.canvas = prerender(t.img, t.crop, TILE, TILE);
   const { naturalWidth: w, naturalHeight: h } = BG.img;
   BG.canvas = prerender(BG.img, [0, 0, w, h], Math.round(w * VIEW_H / h), VIEW_H);
+  TOWN_BG.canvas = prerender(TOWN_BG.img, [0, 0, TOWN_BG.img.naturalWidth, TOWN_BG.img.naturalHeight], VIEW_W, VIEW_H);
   // 斬撃を受けた瞬間に光らせるための、白いシルエット
   for (const s of [SHEETS.enemyWalk, SHEETS.enemyFly]) {
     const { naturalWidth: sw, naturalHeight: sh } = s.img;
@@ -1007,7 +1210,7 @@ function drawBackground(scroll) {
 }
 // 当たり判定ボックス o の底辺中央に、足元中央を合わせて描く（ドローンは中心どうしを合わせる）
 function drawSprite(o, dir, sheet, frame, white = false) {
-  const s = SHEETS[sheet], k = SPRITE_SCALE;
+  const s = SHEETS[sheet], k = s.scale ?? SPRITE_SCALE;
   ctx.save();
   ctx.translate(Math.round(o.x + o.w / 2), Math.round(o.y + (o.fly ? o.h / 2 : o.h)));
   ctx.scale(dir * s.faces * k, k);
@@ -1030,14 +1233,7 @@ function drawWorld() {
 
   drawShutter();
 
-  const g = goal;                       // 鳥居（ボス撃破までは薄く表示）
-  ctx.globalAlpha = boss ? 0.45 : 1;
-  rect('#d9482b', g.x + 10, g.y + 12, 12, g.h - 12);
-  rect('#d9482b', g.x + g.w - 22, g.y + 12, 12, g.h - 12);
-  rect('#d9482b', g.x - 8, g.y, g.w + 16, 14);
-  rect('#d9482b', g.x + 2, g.y + 32, g.w - 4, 9);
-  ctx.globalAlpha = 1;
-
+  if (goal) drawTorii(goal);
   if (boss) drawBoss(boss);
   for (const e of enemies) {
     const sheet = e.fly ? 'enemyFly' : 'enemyWalk', fps = e.fly ? ANIM.flyFps : ANIM.walkFps;
@@ -1049,7 +1245,18 @@ function drawWorld() {
     for (let i = 0; i < e.hp; i++) rect('#1f6bff', left + i * 12, top, 10, 4);
   }
 
-  const p = player;
+  drawPlayer(player);
+  if (fireball) drawFireball(fireball);
+  ctx.restore();
+}
+function drawTorii(g) {
+  rect('#d9482b', g.x + 10, g.y + 12, 12, g.h - 12);
+  rect('#d9482b', g.x + g.w - 22, g.y + 12, 12, g.h - 12);
+  rect('#d9482b', g.x - 8, g.y, g.w + 16, 14);
+  rect('#d9482b', g.x + 2, g.y + 32, g.w - 4, 9);
+}
+// 主人公と、残像・技の光・斬撃波
+function drawPlayer(p) {
   for (const t of trails) {
     ctx.globalAlpha = t.life / 14 * 0.5;
     drawSprite(t, t.dir, 'dash', t.frame);
@@ -1058,14 +1265,60 @@ function drawWorld() {
   if (!(p.invuln && scene === 'play' && p.invuln % 8 < 4)) {
     drawSprite(p, p.dir, p.anim.sheet, p.anim.frame);
   }
+  if (p.skill) drawSkill(p);
   waves.forEach(drawWave);
-  if (fireball) drawFireball(fireball);
+}
+// 技の光と土煙。判定の範囲に合わせて描く
+function drawSkill(p) {
+  const k = p.skill, box = skillBox(p);
+  if (!box) return;
+  ctx.save();
+  if (k.kind === 'rise') {                                // 前方から頭上へ斬り上げる弧
+    ctx.translate(centerX(p), box.y + box.h);
+    ctx.scale(p.dir, 1);
+    for (const [color, inner] of [['#1f6bff', 0.6], ['#8fdcff', 0.66], ['#ffffff', 0.78]]) {
+      const edge = color === '#1f6bff' ? 0 : 3;
+      ctx.globalAlpha = Math.min(1, 0.25 - p.vy / 11);    // 頂点に近づくほど薄く
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(box.w * 0.55, 0);
+      ctx.quadraticCurveTo((box.w - edge) * 1.25, -box.h * 0.85, 4, -box.h + edge);
+      ctx.quadraticCurveTo(box.w * inner * 1.2, -box.h * 0.7, box.w * 0.55, 0);
+      ctx.fill();
+    }
+  } else if (k.phase === 'fall') {                        // 剣先の光と、上へ流れる線
+    const x = centerX(p), top = p.y - 34;
+    ctx.globalAlpha = 0.7;
+    for (const [dx, len] of [[-16, 40], [-6, 64], [8, 54], [18, 34]]) rect('#8fdcff', x + dx, top - len, 3, len);
+    ctx.globalAlpha = 0.9;
+    for (const [color, w] of [['#1f6bff', box.w / 2], ['#ffffff', box.w / 2 - 5]]) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(x - w, box.y - 6);
+      ctx.lineTo(x + w, box.y - 6);
+      ctx.lineTo(x, box.y + box.h - (box.w / 2 - w));
+      ctx.fill();
+    }
+  } else {                                                // 前方へ走る衝撃波と土煙
+    const t = k.t / DIVE.land, foot = box.y + box.h, near = p.dir > 0 ? box.x : box.x + box.w;
+    const run = box.w * Math.min(1, 0.45 + t);
+    ctx.globalAlpha = 1 - t * 0.8;
+    for (const [color, h, inset] of [['#1f6bff', box.h, 0], ['#dff4ff', box.h - 5, 4]]) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(near, foot);
+      ctx.quadraticCurveTo(near + p.dir * run * 0.7, foot - 4, near + p.dir * (run - inset), foot - h);
+      ctx.lineTo(near + p.dir * (run - inset), foot);
+      ctx.fill();
+    }
+    for (let i = 0; i < 6; i++) disc(i % 2 ? '#cbb994' : '#e6d9bd', near + p.dir * run * i / 5, foot - 4 - t * (6 + i * 7 % 13), 5 + t * 4);
+  }
   ctx.restore();
 }
 // ボス部屋の入口。開いているときは天井側に巻き上がっている
 function drawShutter() {
   const x = ROOM.col * TILE, top = CAM_Y, floor = 10 * TILE, open = top + 90;
-  const t = Math.min(1, roomTime / ROOM.dropTime), bottom = open + (floor - open) * t * t;
+  const t = area === 'stage' ? 1 : Math.min(1, roomTime / ROOM.dropTime), bottom = open + (floor - open) * t * t;
   for (let y = bottom - 28; y > top - 16; y -= 16) {      // 横板
     rect('#5b6472', x + 4, y, TILE - 8, 16);
     rect('#8b95a5', x + 4, y, TILE - 8, 3);
@@ -1089,7 +1342,7 @@ function drawShutter() {
   ctx.restore();
   rect('#2f3540', x - 6, top, TILE + 12, 34);             // 巻き上げ箱
   rect('#c8a24a', x - 6, top + 30, TILE + 12, 4);
-  disc(roomTime ? '#ff5a4a' : '#5fd66a', x + TILE / 2, top + 16, 6);   // 閉=赤、開=緑
+  disc(t ? '#ff5a4a' : '#5fd66a', x + TILE / 2, top + 16, 6);   // 閉=赤、開=緑
 }
 function disc(color, x, y, r) {
   ctx.fillStyle = color;
@@ -1235,9 +1488,10 @@ function drawTitle() {
     ['移動', '← → ／ A D', '左スティック ／ 十字キー'],
     ['ジャンプ', 'Z ／ K', 'B ／ A'],
     ['斬撃', 'X ／ J', 'Y ／ X'],
+    ['技（街で習得）', '↑ ↓ ＋ 斬撃', '↑ ↓ ＋ 斬撃'],
     ['ダッシュ', 'C ／ L', 'R'],
     ['ポーズ', 'Enter', 'Start'],
-    ['リトライ', 'R', 'Start（ゲームオーバー・クリア時）'],
+    ['リトライ', 'R', 'Start（ゲームオーバー時）'],
   ];
   rows.forEach((row, i) => {
     const y = 185 + i * 30, color = i ? '#fff' : '#98a1b3';
@@ -1252,17 +1506,118 @@ function drawTitle() {
   if (sceneTime % 60 < 40) text('Enter ／ Z ／ Start ／ B（A）でスタート', VIEW_W / 2, 485, 22);
   text('BGM：hitoshi by Senses Circuit', VIEW_W - 14, VIEW_H - 14, 12, '#c9d3e6', 'right');
 }
+// ステージ選択：横一列の道と3つの拠点
+function drawMap() {
+  const y = 330;
+  drawBackground(0);
+  rect('rgba(8,10,18,0.55)', 0, 0, VIEW_W, VIEW_H);
+  text('ステージ選択', VIEW_W / 2, 80, 38, '#ffe27a');
+  MAP_NODES.slice(1).forEach((n, i) => {                  // 道
+    const from = MAP_NODES[i].x;
+    rect('#0a1230', from, y - 9, n.x - from, 18);
+    rect(n.open() ? '#e8c98a' : '#6b7180', from, y - 6, n.x - from, 12);
+  });
+  MAP_NODES.forEach((n, i) => {
+    const open = n.open();
+    disc(i === mapIndex ? '#ffe27a' : '#0a1230', n.x, y, 48);
+    disc(open ? { town: '#4f9d69', stage: '#3f7fc4', boss: '#8c4bb0' }[n.area] : '#565c68', n.x, y, 42);
+    if (open) drawNodeIcon(n.area, n.x, y);
+    else drawLock(n.x, y);
+    text(n.name, n.x, y + 82, 24, open ? '#fff' : '#98a1b3');
+    if (n.clear && save[n.clear]) text('クリア！', n.x, y + 112, 20, '#ffe27a');
+  });
+  const node = MAP_NODES[mapIndex];
+  const hop = Math.abs(Math.sin(sceneTime / 14)) * 6;
+  drawSprite({ x: node.x, y: y - 54 - hop, w: 0, h: 0 }, 1, 'idle', Math.floor(sceneTime * ANIM.idleFps / 60) % 4);
+  text(node.open() ? '← → で えらぶ　　Enter ／ Z ／ B（A）で はいる' : node.hint, VIEW_W / 2, 488, 20, node.open() ? '#fff' : '#ffb13b');
+  text('データをけす（キーボードX）', 14, VIEW_H - 12, 12, '#c9d3e6', 'left');
+  if (erasing) drawOverlay('データを けしますか？', '#ff5a4a', 'Enter ／ Z で けす　　X で やめる', 'おぼえた技と クリアの記録が なくなります');
+}
+function drawNodeIcon(kind, x, y) {
+  if (kind === 'town') {                                  // 家
+    rect('#f2e6cc', x - 17, y - 4, 34, 24);
+    rect('#6b4a2f', x - 5, y + 5, 10, 15);
+    ctx.fillStyle = '#3a4a63';
+    ctx.beginPath();
+    ctx.moveTo(x - 27, y - 3);
+    ctx.lineTo(x, y - 25);
+    ctx.lineTo(x + 27, y - 3);
+    ctx.fill();
+  } else if (kind === 'stage') {                          // 鳥居
+    rect('#ff6a4a', x - 25, y - 21, 50, 7);
+    rect('#ff6a4a', x - 19, y - 8, 38, 5);
+    rect('#ff6a4a', x - 16, y - 16, 6, 38);
+    rect('#ff6a4a', x + 10, y - 16, 6, 38);
+  } else {                                                // ボスの顔（目と口）
+    disc('#59d957', x, y, 24);
+    ctx.fillStyle = '#10261a';
+    for (const d of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(x + d * 4, y - 1);
+      ctx.lineTo(x + d * 17, y - 10);
+      ctx.lineTo(x + d * 15, y + 2);
+      ctx.fill();
+    }
+    rect('#10261a', x - 10, y + 9, 20, 4);
+  }
+}
+function drawLock(x, y) {
+  ctx.strokeStyle = '#c9ced8';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(x, y - 6, 10, Math.PI, 0);
+  ctx.stroke();
+  rect('#c9ced8', x - 16, y - 5, 32, 24);
+  rect('#3a404c', x - 2, y + 2, 4, 10);
+}
+function drawTown() {
+  ctx.save();
+  ctx.translate(0, -Math.round(TOWN.talkBox * talkPan));
+  ctx.drawImage(TOWN_BG.canvas, 0, 0);
+  const pose = !talk ? 0 : talk.learnT ? 2 : 1;
+  drawSprite({ x: TOWN.masterX, y: TOWN.floor, w: 0, h: 0 }, centerX(player) > TOWN.masterX ? 1 : -1, 'master', pose);
+  if (nearMaster() && !talk) text('！', TOWN.masterX, TOWN.floor - 94 - Math.abs(Math.sin(sceneTime / 10)) * 5, 34, '#ffe27a');
+  drawPlayer(player);
+  if (!talk) text('← ステージ選択へ', 14, 395, 16, '#fff', 'left');
+  ctx.restore();
+  if (talkPan) drawTalk(talk && !talk.learnT ? talk.lines[talk.i] : '');
+  if (talk?.learnT) {
+    rect('rgba(0,0,0,0.55)', 0, 190, VIEW_W, 130);
+    text(`${SKILL_NAMES[talk.learn]} を おぼえた！`, VIEW_W / 2, 274, 54, '#ffe27a');
+  }
+}
+function drawTalk(line) {
+  const x = 20, w = VIEW_W - 40, h = TOWN.talkBox, y = VIEW_H - Math.round(h * talkPan);
+  rect('#10152a', 0, y, VIEW_W, h);
+  rect('#ffe27a', 0, y, VIEW_W, 3);
+  text('師匠', x + 24, y + 32, 18, '#ffe27a', 'left');
+  wrapText(line, w - 60, 23).forEach((str, i) => text(str, x + 24, y + 66 + i * 34, 23, '#fff', 'left'));
+  if (line && sceneTime % 40 < 26) text('▼', x + w - 24, y + h - 14, 16, '#ffe27a');
+}
+// 幅に収まるように折り返す。行の頭に句読点や閉じかっこを置かない
+function wrapText(str, maxW, size) {
+  ctx.font = `bold ${size}px ${FONT}`;
+  const lines = [''];
+  for (const ch of str) {
+    if (ctx.measureText(lines.at(-1) + ch).width > maxW && !'。、』」！？'.includes(ch)) lines.push('');
+    lines[lines.length - 1] += ch;
+  }
+  return lines.map(l => l.trim());
+}
 function draw() {
   if (scene === 'title') drawTitle();
-  else {
+  else if (scene === 'map') drawMap();
+  else if (area === 'town') {
+    drawTown();
+    if (scene === 'pause') drawOverlay('ポーズ', '#fff', 'Enter ／ Start で再開　　X ／ Y でステージ選択へ');
+  } else {
     drawBackground(camX);
     drawWorld();
     if (boss && boss.state === 'intro') drawCutin(boss.t);
     if (inBattle(boss) || (boss && boss.state === 'dying')) drawBossHud(boss);
-    if (goalMsg && scene === 'play') text('ボスを たおそう！', VIEW_W / 2, 200, 32, '#ffe27a');
-    if (scene === 'pause') drawOverlay('ポーズ', '#fff', 'Enter ／ Start で再開　　R でリトライ');
+    if (scene === 'pause') drawOverlay('ポーズ', '#fff', 'Enter ／ Start で再開　　R でリトライ　　X ／ Y でステージ選択へ');
     if (scene === 'gameover') drawOverlay('ゲームオーバー', '#ff5a4a', 'R ／ Start でリトライ');
-    if (scene === 'clear') drawOverlay('クリア！', '#ffe27a', 'R ／ Start でもう一度', bossBeaten && `${BOSS.name}を たおした！`);
+    if (scene === 'clear') drawOverlay(area === 'boss' ? 'ボスを たおした！' : 'ステージ1 クリア！', '#ffe27a', 'Enter ／ Z ／ B（A）でステージ選択へ');
     drawHud();
   }
   drawPadCorner();
@@ -1288,7 +1643,7 @@ resetGame();
 new Set(Object.values(BGM.tracks).flat().filter(Boolean)).forEach(loadBgm);   // 完了を待たずにゲームは始まる
 rect('#0b0d12', 0, 0, VIEW_W, VIEW_H);
 text('読み込み中…', VIEW_W / 2, VIEW_H / 2, 22);
-Promise.all([...Object.values(SHEETS), ...Object.values(TILES), BG, PORTRAIT].map(loadImage)).then(() => {
+Promise.all([...Object.values(SHEETS), ...Object.values(TILES), BG, TOWN_BG, PORTRAIT].map(loadImage)).then(() => {
   prepareAssets();
   pressed.clear();                             // 読み込み中の入力は捨てる
   requestAnimationFrame(t => { lastTime = t; requestAnimationFrame(frame); });
