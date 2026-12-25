@@ -223,7 +223,7 @@ const TILES = {
   grass: { src: 'assets/tiles/tile-r3c1.png', crop: [16, 64, 213, 158] },
 };
 const PORTRAIT = { src: 'assets/boss-recycle-portrait.png' };
-const BG = { src: 'assets/stage-bg2.jpg', parallax: 0.3 };
+const BG = { src: 'assets/stage-bg3.jpg', parallax: 0.3 };
 const ANIM = {
   idleFps: 4, runFps: 9, walkFps: 6, flyFps: 10,
   slashStarts: [0, 4, 7, 11],
