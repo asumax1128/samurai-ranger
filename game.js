@@ -1044,7 +1044,9 @@ function drawWorld() {
     const frame = Math.floor(e.animT * fps / 60) % SHEETS[sheet].feet.length;
     drawSprite(e, e.dir, sheet, frame, e.stun > ENEMY.stun - 6);
     const top = e.fly ? e.y - 22 : e.y + e.h - 80;          // 残りHP
-    for (let i = 0; i < e.hp; i++) rect('#9cc3ff', e.x + e.w / 2 - e.hp * 6 + 1 + i * 12, top, 10, 4);
+    const left = e.x + e.w / 2 - e.hp * 6 + 1;
+    if (e.hp > 0) rect('#0a1230', left - 1, top - 1, e.hp * 12, 6);          // 縁取り
+    for (let i = 0; i < e.hp; i++) rect('#1f6bff', left + i * 12, top, 10, 4);
   }
 
   const p = player;
@@ -1148,14 +1150,20 @@ function drawBoss(b) {
     ctx.globalAlpha = 1;
   }
 }
-// 前へふくらんだ三日月。外側が薄い水色、芯が白で、飛ぶほど薄くなる
+// 前へふくらんだ三日月。濃い青の縁、薄い水色、白い芯の順に重ね、飛ぶほど薄くなる
 function drawWave(w) {
-  const crescent = (color, half, back, front, inner) => {
+  const crescent = (color, half, back, front, inner, edge) => {
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.moveTo(back, -half);
     ctx.quadraticCurveTo(front * 2 - back, 0, back, half);      // 弧の先端がちょうど front に届く
     ctx.quadraticCurveTo(inner * 2 - back, 0, back, -half);
+    if (edge) {                                                 // 三日月の外側に2px見える縁
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 4;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    }
     ctx.fill();
   };
   ctx.save();
@@ -1164,7 +1172,7 @@ function drawWave(w) {
   ctx.globalAlpha = 0.35 * (1 - w.moved / WAVE.reach * 0.6);
   crescent('#8fdcff', 17, -26, 8, -6);                          // 残像
   ctx.globalAlpha = 1 - w.moved / WAVE.reach * 0.5;
-  crescent('#8fdcff', 21, -16, 17, 1);
+  crescent('#8fdcff', 21, -16, 17, 1, '#1f6bff');
   crescent('#ffffff', 17, -11, 14, 5);
   ctx.restore();
 }
