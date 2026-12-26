@@ -1,5 +1,5 @@
 'use strict';
-// サムライレンジャー 段階9：空中↑斬りとチャージ
+// サムライレンジャー 段階10：ステージ2のBGMとボス撃破ジングル
 
 // ===== 調整用パラメータ（単位：px, フレーム, px/フレーム） =====
 const VIEW_W = 960, VIEW_H = 540, TILE = 48, STEP_MS = 1000 / 60;
@@ -619,17 +619,19 @@ function sfx(name, arg) {
 // ===== BGM =====
 const BGM = {
   volume: 0.45, fade: 0.08,        // fade: 曲を切り替えるときに前の曲を消す秒数
-  tracks: {                        // [1回だけ鳴らすイントロ, ループ]。イントロなしは null
+  tracks: {                        // [1回だけ鳴らすイントロ, ループ]。ないほうは null
     title: [null, 'title_loop'],
     stage: ['stage_intro', 'stage_loop'],
     boss: ['boss_intro', 'boss_loop'],
-    cleared: [null, 'stage_loop'],
+    stage2: [null, 'stage2_loop'],
+    win: ['jingle_win', null],     // ボス撃破のジングル。1回だけ、最後まで鳴らす。次の曲は終わるまで待つ
   },
 };
 const bgmUrl = name => `bgm/${name}.ogg`;
 const bgmData = {};                // 曲名 -> AudioBuffer。読めなかった曲は null
 let bgmKey = null;                 // 鳴らしている（読み込み待ちを含む）曲
 let bgmStop = null;                // 鳴っている曲を止める関数
+let jingleOn = false;              // ジングルが鳴っている間は true。曲を切り替えない
 
 async function loadBgm(name) {
   try {
@@ -654,11 +656,11 @@ function smoothLoop(buf) {
 function wantedBgm() {
   const at = scene === 'pad' ? padReturn : scene;    // 設定画面では、開く前の曲を続ける
   if (['title', 'map', 'gameover'].includes(at) || area === 'town') return 'title';
-  if (isStage()) return 'stage';
-  return !boss || boss.state === 'dying' ? 'cleared' : 'boss';
+  if (isStage()) return area;
+  return !boss || boss.state === 'dying' ? 'win' : 'boss';
 }
 function updateBgm() {
-  if (!audio || audio.state !== 'running') return;
+  if (!audio || audio.state !== 'running' || jingleOn) return;
   const key = wantedBgm();
   if (key !== bgmKey) {
     if (bgmStop) bgmStop();
@@ -685,6 +687,11 @@ function playBgm([intro, loop]) {
   };
   let at = audio.currentTime + 0.05;
   if (intro) at = start(intro, at, false);
+  if (!loop) {
+    jingleOn = true;
+    sources[0].onended = () => { jingleOn = false; };
+    return () => {};
+  }
   start(loop, at, true);
   return () => {
     const t = audio.currentTime;
@@ -695,16 +702,22 @@ function playBgm([intro, loop]) {
 }
 // index.html を直接開いたとき用の予備。ブラウザの制限で上の方法が使えず、継ぎ目がわずかに空く
 function playBgmElement(names) {
+  const loop = names[1];
   const list = names.filter(Boolean).map(name => {
     const el = new Audio(bgmUrl(name));
     el.volume = BGM.volume;
     return el;
   });
   let stopped = false;
-  const play = i => { if (!stopped) list[i].play().catch(() => {}); };
-  list.at(-1).loop = true;
+  const play = i => { if (!stopped) list[i].play().catch(() => { if (!loop) jingleOn = false; }); };
+  list.at(-1).loop = !!loop;
   if (list.length > 1) list[0].onended = () => play(1);
+  if (!loop) {
+    jingleOn = true;
+    list[0].onended = () => { jingleOn = false; };
+  }
   play(0);
+  if (!loop) return () => {};
   return () => { stopped = true; list.forEach(el => el.pause()); };
 }
 
