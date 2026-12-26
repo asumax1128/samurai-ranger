@@ -75,10 +75,9 @@ const NINJA = {                  // ボス2
   claw: { range: 95, windup: 18, active: 12, recover: 16, w: 66, h: 100, top: 12 },
   death: 110, downAt: 36,        // 倒れ込みのコマに変わる時間
 };
-const ROOM = {                   // ボス部屋（最終スクリーン）
-  col: 100,                      // シャッターの列。部屋の左端で、ステージはこの手前まで（ステージごとに loadTerrain が決める）
-  closeX: 96,                    // プレイヤーの中心が、部屋の左端からここまで進んだら閉まる
-  dropTime: 16,                  // シャッターが下りる見た目の時間（当たり判定は即座に固体）
+const ROOM = {                   // ボス部屋（最終スクリーン）。左右とも画面の端が壁
+  col: 100,                      // 部屋の左端の列。ステージはこの手前まで（ステージごとに loadTerrain が決める）
+  startX: 82,                    // 開始位置。部屋の左端からの距離
 };
 
 const TOWN = {                   // 街。座標は画面と同じ（スクロールなし）
@@ -182,7 +181,7 @@ const SCREENS = [
     '####............####',
     '####............####',
   ],
-  [ // 6: ボス部屋（左端にシャッター）。ステージ1からは入れない
+  [ // 6: ボス部屋。ステージ1からは入れない
     '....................',
     '....................',
     '....................',
@@ -283,7 +282,7 @@ const SCREENS2 = [
     '###...##############',
     '###...##############',
   ],
-  [ // 7: ボス部屋2（左端にシャッター、天井は氷）
+  [ // 7: ボス部屋2（天井は氷）
     '####################',
     '....................',
     '....................',
@@ -319,8 +318,7 @@ const HINTS = [
 const isTile = (c, r) => r >= 0 && r < ROWS && STAGE[r][c] === '#';
 function isSolid(c, r) {
   if (c < 0 || c >= COLS) return true;    // 左右の端は壁
-  if (isStage() && c >= ROOM.col) return true;   // ステージではシャッターは閉じたまま
-  if (isBossRoom() && (c < ROOM.col || (roomTime && c === ROOM.col))) return true;
+  if (isStage() ? c >= ROOM.col : isBossRoom() && c < ROOM.col) return true;   // ステージとボス部屋の境目も壁
   if (r < 0 || r >= ROWS) return false;   // 上は開放、下は落下
   return isTile(c, r);
 }
@@ -711,7 +709,6 @@ let sparks;                       // 攻撃を弾いた火花（表示専用）
 let talk;                         // 師匠との会話。会話中でなければ null
 let talkPan = 0;                  // 会話枠の出ぐあい（0〜1）。表示専用
 let waves;                        // 飛んでいる斬撃波
-let roomTime = 0;                 // シャッターが閉まってからのフレーム数。0 なら開いている
 
 function resetGame() {
   enemies = [];
@@ -721,9 +718,9 @@ function resetGame() {
   sparks = [];
   boss = fireball = goal = talk = null;
   loadTerrain();
-  roomTime = talkPan = 0;
+  talkPan = 0;
   if (area === 'town') player = createPlayer(TOWN.startX, TOWN.floor - 44);
-  if (isBossRoom()) player = createPlayer(ROOM.col * TILE + 10, 10 * TILE - 44);   // 開いたシャッターの下
+  if (isBossRoom()) player = createPlayer(ROOM.col * TILE + ROOM.startX, 10 * TILE - 44);
   STAGE.forEach((row, r) => [...row].forEach((ch, c) => {
     if (c < ROOM.col ? !isStage() : !isBossRoom()) return;
     const x = c * TILE, bottom = (r + 1) * TILE;
@@ -834,15 +831,10 @@ function assignButton(action, n) {
   pressed.clear();                 // 割り当てに使った押下でメニューを動かさない
 }
 
-// 入口を越えたらシャッターを閉める
-function updateRoom() {
-  if (roomTime) roomTime++;
-  else if (isBossRoom() && centerX(player) > ROOM.col * TILE + ROOM.closeX) roomTime = 1;
-}
 function updateCamera() {
   if (area === 'town') camX = 0;
   else if (isBossRoom()) camX = ROOM.col * TILE;
-  else camX = Math.max(0, Math.min((ROOM.col + 1) * TILE - VIEW_W, centerX(player) - VIEW_W / 2));   // 右端は閉じたシャッター
+  else camX = Math.max(0, Math.min(ROOM.col * TILE - VIEW_W, centerX(player) - VIEW_W / 2));
 }
 // クリアを保存して、クリア表示へ
 function clearArea(flag) {
@@ -1389,7 +1381,7 @@ function createNinja(centerX, bottom) {
 function setNinjaState(b, state) {
   b.state = state;
   b.t = 0;
-  const left = (ROOM.col + 1) * TILE, right = COLS * TILE - b.w, mid = (left + right) / 2;
+  const left = ROOM.col * TILE, right = COLS * TILE - b.w, mid = (left + right) / 2;
   const go = (x, y) => { b.from = { x: b.x, y: b.y }; b.to = { x, y }; };
   if (state === 'leap') go(b.x, NINJA.ceiling);
   if (state === 'ceiling') b.shots = 2 + Math.floor(Math.random() * 2);
@@ -1585,13 +1577,11 @@ function step() {
     enemies.forEach(updateEnemy);
     updateDown(player);
     updateWaves(player);
-    if (roomTime) roomTime++;
     updateCamera();
   } else if (start) {
     pauseGame();
   } else {
     updatePlayer(player);
-    updateRoom();
     enemies.forEach(updateEnemy);
     if (boss) (area === 'boss2' ? updateNinja : updateBoss)(boss, player);
     updateFireball();
@@ -1699,7 +1689,6 @@ function drawWorld() {
     for (const h of HINTS) text(h.text, h.x, h.y, 16, '#c9d3e6');
   }
 
-  drawShutter();
 
   if (goal) drawTorii(goal, isIce() ? '#3fa9dc' : '#d9482b');
   if (boss) (area === 'boss2' ? drawNinja : drawBoss)(boss);
@@ -1808,35 +1797,6 @@ function drawSkill(p) {
     for (let i = 0; i < 6; i++) disc(i % 2 ? '#cbb994' : '#e6d9bd', near + p.dir * run * i / 5, foot - 4 - t * (6 + i * 7 % 13), 5 + t * 4);
   }
   ctx.restore();
-}
-// ボス部屋の入口。開いているときは天井側に巻き上がっている
-function drawShutter() {
-  const x = ROOM.col * TILE, top = CAM_Y, floor = 10 * TILE, open = top + 90;
-  const t = isStage() ? 1 : Math.min(1, roomTime / ROOM.dropTime), bottom = open + (floor - open) * t * t;
-  for (let y = bottom - 28; y > top - 16; y -= 16) {      // 横板
-    rect('#5b6472', x + 4, y, TILE - 8, 16);
-    rect('#8b95a5', x + 4, y, TILE - 8, 3);
-    rect('#3a414c', x + 4, y + 14, TILE - 8, 2);
-  }
-  ctx.save();                                             // 下端の警告しま模様
-  ctx.beginPath();
-  ctx.rect(x + 2, bottom - 14, TILE - 4, 14);
-  ctx.clip();
-  rect('#f2c230', x, bottom - 14, TILE, 14);
-  ctx.fillStyle = '#23262d';
-  for (let i = -1; i < 4; i++) {
-    const sx = x + i * 16;
-    ctx.beginPath();
-    ctx.moveTo(sx, bottom);
-    ctx.lineTo(sx + 14, bottom - 14);
-    ctx.lineTo(sx + 22, bottom - 14);
-    ctx.lineTo(sx + 8, bottom);
-    ctx.fill();
-  }
-  ctx.restore();
-  rect('#2f3540', x - 6, top, TILE + 12, 34);             // 巻き上げ箱
-  rect('#c8a24a', x - 6, top + 30, TILE + 12, 4);
-  disc(t ? '#ff5a4a' : '#5fd66a', x + TILE / 2, top + 16, 6);   // 閉=赤、開=緑
 }
 function disc(color, x, y, r) {
   ctx.fillStyle = color;
