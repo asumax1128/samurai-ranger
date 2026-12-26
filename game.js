@@ -414,7 +414,7 @@ const NINJA_POSES = {
   throw1: ninjaPose('throw1', 'foot'), throw2: ninjaPose('throw2', 'foot'),
   down1: ninjaPose('down1', 'foot'), down2: ninjaPose('down2', 'foot'),
   dive: ninjaPose('dive', 'mid'), aircurl: ninjaPose('aircurl', 'mid'), wallkick: ninjaPose('wallkick', 'mid'), drop: ninjaPose('drop', 'mid'),
-  ceiling: ninjaPose('ceiling', 'top'), wallcling: ninjaPose('wallcling', 'wall', 7),
+  ceiling: ninjaPose('ceiling', 'top'), wallcling: ninjaPose('wallcling', 'wall'),
 };
 const PORTRAIT = { src: 'assets/boss-recycle-portrait.png' };
 const BG = { src: 'assets/stage-bg3.jpg', parallax: 0.3 };
