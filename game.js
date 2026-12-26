@@ -407,14 +407,14 @@ const ICE_TILES = {
 // pad: 基準の辺にある透明な余白。床や天井から浮かないように詰める
 const ninjaPose = (name, anchor, pad = 0) => ({ src: `assets/fn-${name}.png`, anchor, pad });
 const NINJA_POSES = {
-  idle: ninjaPose('idle', 'foot', 7), claw: ninjaPose('claw', 'foot', 7), hurt: ninjaPose('hurt', 'foot', 7),
-  skate1: ninjaPose('skate1', 'foot', 18), skate2: ninjaPose('skate2', 'foot', 18),
-  skate3: ninjaPose('skate3', 'foot', 18), skate4: ninjaPose('skate4', 'foot', 18),
-  crouch: ninjaPose('crouch', 'foot', 18), jump: ninjaPose('jump', 'foot', 18), fall: ninjaPose('fall', 'foot', 18),
-  throw1: ninjaPose('throw1', 'foot', 16), throw2: ninjaPose('throw2', 'foot', 16),
-  down1: ninjaPose('down1', 'foot', 16), down2: ninjaPose('down2', 'foot', 16),
+  idle: ninjaPose('idle', 'foot'), claw: ninjaPose('claw', 'foot'), hurt: ninjaPose('hurt', 'foot'),
+  skate1: ninjaPose('skate1', 'foot'), skate2: ninjaPose('skate2', 'foot'),
+  skate3: ninjaPose('skate3', 'foot'), skate4: ninjaPose('skate4', 'foot'),
+  crouch: ninjaPose('crouch', 'foot'), jump: ninjaPose('jump', 'foot'), fall: ninjaPose('fall', 'foot'),
+  throw1: ninjaPose('throw1', 'foot'), throw2: ninjaPose('throw2', 'foot'),
+  down1: ninjaPose('down1', 'foot'), down2: ninjaPose('down2', 'foot'),
   dive: ninjaPose('dive', 'mid'), aircurl: ninjaPose('aircurl', 'mid'), wallkick: ninjaPose('wallkick', 'mid'), drop: ninjaPose('drop', 'mid'),
-  ceiling: ninjaPose('ceiling', 'top', 16), wallcling: ninjaPose('wallcling', 'wall', 7),
+  ceiling: ninjaPose('ceiling', 'top'), wallcling: ninjaPose('wallcling', 'wall', 7),
 };
 const PORTRAIT = { src: 'assets/boss-recycle-portrait.png' };
 const BG = { src: 'assets/stage-bg3.jpg', parallax: 0.3 };
