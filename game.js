@@ -296,20 +296,51 @@ const KEYMAP = {
   KeyZ: 'jump', KeyK: 'jump', KeyX: 'attack', KeyJ: 'attack',
   ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
   KeyC: 'dash', KeyL: 'dash', Enter: 'pause', KeyR: 'retry',
+  Escape: 'cancel',              // ボタン設定画面だけで使う
 };
-// HORI製 Switch用パッドの報告順：A=0、B=1、X=2（割り当てなし）、Y=3、R=5、Start=9
-// special（必殺技）は予約だけで、まだどこからも使わない
-const PADMAP = { 12: 'up', 13: 'down', 14: 'left', 15: 'right', 0: 'special', 1: 'jump', 3: 'attack', 5: 'dash', 9: 'pause' };
+// パッドの割り当て。FIXED は変更できない。残りの4つは「ボタン設定」画面で変えられる（null = なし）
+// 初期値は HORI製 Switch用パッドの報告順（A=0、B=1、Y=3、R=5）。special（必殺技）は予約だけで、まだどこからも使わない
+const PAD_FIXED = { 9: 'pause', 12: 'up', 13: 'down', 14: 'left', 15: 'right' };
+const PAD_DEFAULT = { jump: 1, attack: 3, dash: 5, special: 0 };
+const PAD_LABELS = { 0: 'A', 1: 'B', 2: 'X', 3: 'Y', 5: 'R', 9: 'Start' };   // 印刷されているボタン名
+const PAD_KEY = 'samuraiRangerPadV1';
+let padButtons;                   // アクション -> ボタン番号
+let PADMAP;                       // ボタン番号 -> アクション
+let padRemapped = false;          // 割り当てが変わった直後。押したままのボタンを「押した瞬間」と数えない
+
+function setPadButtons(buttons) {
+  padButtons = buttons;
+  PADMAP = { ...PAD_FIXED };
+  for (const a in buttons) if (buttons[a] !== null) PADMAP[buttons[a]] = a;
+  padRemapped = true;
+}
+function loadPadButtons() {
+  let data = null;
+  try { data = JSON.parse(localStorage.getItem(PAD_KEY)); } catch { /* 保存できない環境、または壊れたデータ */ }
+  const buttons = {};
+  for (const a in PAD_DEFAULT) buttons[a] = data?.[a];
+  const used = Object.values(buttons).filter(n => n !== null);
+  const valid = used.every(n => Number.isInteger(n) && n >= 0 && n < 100 && !(n in PAD_FIXED)) && new Set(used).size === used.length;
+  setPadButtons(valid ? buttons : { ...PAD_DEFAULT });
+}
+function savePadButtons() {
+  try { localStorage.setItem(PAD_KEY, JSON.stringify(padButtons)); } catch { /* 保存できなくても遊べる */ }
+}
+loadPadButtons();
+const buttonLabel = n => n === null ? 'なし' : PAD_LABELS[n] ?? `ボタン${n}`;
+// 「Enter ／ Z ／ B」のように、いまの決定ボタンを並べる。ジャンプが「なし」なら Start だけ
+const confirmKeys = (...keys) => [...keys, ...(padButtons.jump === null ? ['Start'] : [buttonLabel(padButtons.jump)])]
+  .filter((k, i, all) => all.indexOf(k) === i).join(' ／ ');
 const STICK_DEADZONE = 0.35, STICK_DEADZONE_Y = 0.6;
 
 const keysDown = new Set();       // 押下中の KeyboardEvent.code
 let padHeld = new Set();          // 押下中のアクション（全パッド合算）
 let pressed = new Set();          // 次のステップで消費する「押した瞬間」
-const pads = new Map();           // index -> { id, standard, held }
+const pads = new Map();           // index -> { id, standard, held, raw }。raw は押されている番号
 let padName = null;               // 表示用。未接続なら null
 let padStandard = true;
 
-// 決定：Enter ／ Z ／ パッドの B・Start
+// 決定：Enter ／ Z ／ パッドの Start とジャンプのボタン
 const confirmed = () => pressed.has('jump') || pressed.has('pause');
 const held = a => padHeld.has(a) || [...keysDown].some(code => KEYMAP[code] === a);
 
@@ -329,7 +360,7 @@ addEventListener('pointerdown', unlockAudio);
 addEventListener('click', unlockAudio);
 addEventListener('blur', () => {
   keysDown.clear();
-  if (scene === 'play') scene = 'pause';
+  if (scene === 'play') pauseGame();
 });
 
 // 毎フレーム呼ぶ。接続・切断もここで検出する
@@ -340,6 +371,7 @@ function pollGamepads() {
   for (const index of pads.keys()) {
     if (!live.some(p => p.index === index)) pads.delete(index);
   }
+  if (capture) captureButton(live);
   padHeld = new Set();
   let active = null;
   for (const p of live) {
@@ -351,12 +383,13 @@ function pollGamepads() {
     if (p.axes[1] > STICK_DEADZONE_Y) now.add('down');
     const prev = pads.get(p.index);
     // 認識のために押された最初のボタンは「押した瞬間」として扱わない
-    if (prev && prev.id === p.id) {
+    if (prev && prev.id === p.id && !padRemapped) {
       for (const a of now) if (!prev.held.has(a)) { pressed.add(a); active = p; }
-    } else active = p;
-    pads.set(p.index, { id: p.id, standard: p.mapping === 'standard', held: now });
+    } else if (!prev || prev.id !== p.id) active = p;
+    pads.set(p.index, { id: p.id, standard: p.mapping === 'standard', held: now, raw: rawButtons(p) });
     now.forEach(a => padHeld.add(a));
   }
+  padRemapped = false;
   // 名前は最後に操作されたパッドを優先する
   if (active) {
     unlockAudio();
@@ -367,6 +400,7 @@ function pollGamepads() {
     showPad(p.id, p.standard);
   }
 }
+const rawButtons = p => new Set([...p.buttons.keys()].filter(i => p.buttons[i].pressed));
 function showPad(name, standard) { padName = name; padStandard = standard; }
 
 // ===== 効果音（Web Audio 簡易合成） =====
@@ -458,7 +492,8 @@ function smoothLoop(buf) {
 }
 // いまの場面で鳴らす曲
 function wantedBgm() {
-  if (['title', 'map', 'gameover'].includes(scene) || area === 'town') return 'title';
+  const at = scene === 'pad' ? padReturn : scene;    // 設定画面では、開く前の曲を続ける
+  if (['title', 'map', 'gameover'].includes(at) || area === 'town') return 'title';
   if (area === 'stage') return 'stage';
   return !boss || boss.state === 'dying' ? 'cleared' : 'boss';
 }
@@ -514,7 +549,7 @@ function playBgmElement(names) {
 }
 
 // ===== ゲーム状態 =====
-let scene = 'title';              // title / map / play / pause / down（倒れる演出） / gameover / clear
+let scene = 'title';              // title / pad（ボタン設定） / map / play / pause / down（倒れる演出） / gameover / clear
 let sceneTime = 0;
 let area = 'stage';               // 入っている場所：town / stage / boss
 let player, enemies, goal, trails, camX;
@@ -575,6 +610,74 @@ function startPlay() {
   setScene('play');
   if (area !== 'town') bgmKey = null;   // リトライでも曲をイントロから始める。街はタイトル曲を流したまま
 }
+function pauseGame() {
+  menuIndex = 0;
+  setScene('pause');
+}
+
+// ===== メニューとボタン設定 =====
+let menuIndex = 0;                 // タイトルとポーズの選択位置。0=開始／再開、1=ボタン設定
+let padReturn = 'title';           // ボタン設定を開いた画面
+let padIndex = 0;
+let capture = null;                // 新しいボタンを待っているアクション
+let padNote = '';                  // 直前の変更の結果
+const PAD_ITEMS = [
+  { action: 'jump', name: 'ジャンプ' }, { action: 'attack', name: '斬撃' },
+  { action: 'dash', name: 'ダッシュ' }, { action: 'special', name: 'ひっさつわざ' },
+  { name: '初期設定に戻す' }, { name: 'もどる' },
+];
+const moveCursor = (i, count) => (i + (pressed.has('down') ? 1 : 0) - (pressed.has('up') ? 1 : 0) + count) % count;
+// ボタン設定が選ばれたら開いて true。それ以外の決定は呼び出し側で扱う
+function openPadConfig() {
+  menuIndex = moveCursor(menuIndex, 2);
+  if (!confirmed() || menuIndex !== 1) return false;
+  padReturn = scene;
+  padIndex = 0;
+  padNote = '';
+  setScene('pad');
+  return true;
+}
+function updatePadConfig() {
+  const cancel = pressed.has('cancel');
+  if (capture) {
+    if (cancel) { capture = null; padNote = ''; }
+    return;
+  }
+  if (cancel) { setScene(padReturn); return; }
+  padIndex = moveCursor(padIndex, PAD_ITEMS.length);
+  if (!confirmed()) return;
+  const { action } = PAD_ITEMS[padIndex];
+  padNote = '';
+  if (action) capture = action;
+  else if (padIndex === PAD_ITEMS.length - 1) setScene(padReturn);
+  else {
+    setPadButtons({ ...PAD_DEFAULT });
+    savePadButtons();
+    padNote = '初期設定に もどしました';
+  }
+}
+// 待っている間に新しく押されたボタンを割り当てる。前から押したままのボタンは、離して押し直すまで受け付けない
+function captureButton(live) {
+  for (const p of live) {
+    const prev = pads.get(p.index);
+    if (!prev || prev.id !== p.id) continue;
+    for (const n of rawButtons(p)) {
+      if (prev.raw.has(n)) continue;
+      if (n in PAD_FIXED) { padNote = 'そのボタンは 変えられません。ほかのボタンを 押してください'; continue; }
+      assignButton(capture, n);
+      return;
+    }
+  }
+}
+function assignButton(action, n) {
+  const other = PAD_ITEMS.find(it => it.action && it.action !== action && padButtons[it.action] === n);
+  setPadButtons({ ...padButtons, ...(other && { [other.action]: null }), [action]: n });
+  savePadButtons();
+  padNote = other ? `${other.name}は「なし」に なりました` : '';
+  capture = null;
+  pressed.clear();                 // 割り当てに使った押下でメニューを動かさない
+}
+
 // 入口を越えたらシャッターを閉める
 function updateRoom() {
   if (roomTime) roomTime++;
@@ -1101,11 +1204,14 @@ function step() {
   talkPan = Math.max(0, Math.min(1, talkPan + (talk && !talk.learnT ? 1 : -1) / TOWN.panTime));
   const start = pressed.has('pause');
   if (scene === 'title') {
-    if (confirmed()) setScene('map');
+    if (!openPadConfig() && confirmed()) setScene('map');
+  } else if (scene === 'pad') {
+    updatePadConfig();
   } else if (scene === 'map') {
     updateMap();
   } else if (scene === 'pause') {
-    if (start) setScene('play');
+    if (openPadConfig()) { /* 設定画面へ */ }
+    else if (confirmed()) setScene('play');
     else if (pressed.has('attack')) setScene('map');
     else if (pressed.has('retry')) startPlay();
   } else if (scene === 'gameover') {
@@ -1127,7 +1233,7 @@ function step() {
     if (roomTime) roomTime++;
     updateCamera();
   } else if (start) {
-    setScene('pause');
+    pauseGame();
   } else {
     updatePlayer(player);
     updateRoom();
@@ -1480,6 +1586,13 @@ function drawOverlay(title, color, line, note) {
   text(line, VIEW_W / 2, note ? 345 : 310, 20);
   if (note) text(note, VIEW_W / 2, 302, 26, '#d6ffc4');
 }
+function drawPause(retry) {
+  drawOverlay('ポーズ', '#fff', '');
+  drawMenu(['再開', 'ボタン設定'], 310);
+  const pad = padButtons.attack === null ? '' : `（パッドは ${buttonLabel(padButtons.attack)}）`;
+  text(`↑ ↓ で えらぶ　　${confirmKeys('Enter', 'Start')} で けってい`, VIEW_W / 2, 392, 17);
+  text(`${retry}X${pad}でステージ選択へ`, VIEW_W / 2, 422, 17);
+}
 function drawTitle() {
   drawBackground(0);
   rect('rgba(8,10,18,0.68)', 0, 0, VIEW_W, VIEW_H);
@@ -1487,11 +1600,11 @@ function drawTitle() {
   const rows = [
     ['', 'キーボード', 'ゲームパッド'],
     ['移動', '← → ／ A D', '左スティック ／ 十字キー'],
-    ['ジャンプ', 'Z ／ K', 'B'],
-    ['斬撃', 'X ／ J', 'Y'],
+    ['ジャンプ', 'Z ／ K', buttonLabel(padButtons.jump)],
+    ['斬撃', 'X ／ J', buttonLabel(padButtons.attack)],
     ['技（街で習得）', '↑ ↓ ＋ 斬撃', '↑ ↓ ＋ 斬撃'],
-    ['ダッシュ', 'C ／ L', 'R'],
-    ['ひっさつわざ', '―', 'A（準備中）'],
+    ['ダッシュ', 'C ／ L', buttonLabel(padButtons.dash)],
+    ['ひっさつわざ', '―', `${buttonLabel(padButtons.special)}（準備中）`],
     ['ポーズ', 'Enter', 'Start'],
     ['リトライ', 'R', 'Start（ゲームオーバー時）'],
   ];
@@ -1505,8 +1618,34 @@ function drawTitle() {
     ? `接続中のゲームパッド：${padName}${padStandard ? '' : '（非標準配列）'}`
     : 'ゲームパッド：未接続（接続してボタンを押すと認識します）';
   text(pad, VIEW_W / 2, 425, 16, padName ? '#9fe8a8' : '#98a1b3', 'center', 900);
-  if (sceneTime % 60 < 40) text('Enter ／ Z ／ Start ／ B でスタート', VIEW_W / 2, 485, 22);
+  drawMenu(['ゲームスタート', 'ボタン設定'], 460);
+  text(`↑ ↓ で えらぶ　　${confirmKeys('Enter', 'Z', 'Start')} で けってい`, VIEW_W / 2, 524, 14);
   text('BGM：hitoshi by Senses Circuit', VIEW_W - 14, VIEW_H - 14, 12, '#c9d3e6', 'right');
+}
+function drawMenu(items, y) {
+  items.forEach((name, i) => {
+    const on = i === menuIndex;
+    text(on ? `▶ ${name}` : name, VIEW_W / 2, y + i * 32, 22, on ? '#ffe27a' : '#98a1b3');
+  });
+}
+function drawPadConfig() {
+  drawBackground(0);
+  rect('rgba(8,10,18,0.78)', 0, 0, VIEW_W, VIEW_H);
+  text('ボタン設定', VIEW_W / 2, 80, 38, '#ffe27a');
+  text('ゲームパッドの ボタンを 変えられます（十字キーと ポーズは 変えられません）', VIEW_W / 2, 116, 15, '#c9d3e6');
+  PAD_ITEMS.forEach(({ action, name }, i) => {
+    const y = 172 + i * 44, on = i === padIndex, color = on ? '#ffe27a' : '#fff';
+    if (on) rect('rgba(255,226,122,0.16)', 210, y - 29, 540, 40);
+    text(on ? `▶ ${name}` : name, on ? 226 : 252, y, 22, color, 'left');
+    if (!action) return;
+    const n = padButtons[action], label = PAD_LABELS[n];
+    if (capture !== action) text(n === null ? 'なし' : `ボタン ${n}${label ? `（${label}）` : ''}`, 500, y, 22, color, 'left');
+    else if (sceneTime % 40 < 28) text('ボタンを押してください', 500, y, 22, '#ff8a6a', 'left');
+  });
+  if (padNote) text(padNote, VIEW_W / 2, 452, 18, '#ffb13b');
+  text(capture
+    ? (padName ? 'パッドのボタンを 押してください　　Esc で キャンセル' : 'パッドが つながっていません　　Esc で キャンセル')
+    : `↑ ↓ で えらぶ　　${confirmKeys('Enter', 'Start')} で けってい　　Esc で もどる`, VIEW_W / 2, 496, 18);
 }
 // ステージ選択：横一列の道と3つの拠点
 function drawMap() {
@@ -1531,7 +1670,7 @@ function drawMap() {
   const node = MAP_NODES[mapIndex];
   const hop = Math.abs(Math.sin(sceneTime / 14)) * 6;
   drawSprite({ x: node.x, y: y - 54 - hop, w: 0, h: 0 }, 1, 'idle', Math.floor(sceneTime * ANIM.idleFps / 60) % 4);
-  text(node.open() ? '← → で えらぶ　　Enter ／ Z ／ B で はいる' : node.hint, VIEW_W / 2, 488, 20, node.open() ? '#fff' : '#ffb13b');
+  text(node.open() ? `← → で えらぶ　　${confirmKeys('Enter', 'Z')} で はいる` : node.hint, VIEW_W / 2, 488, 20, node.open() ? '#fff' : '#ffb13b');
   text('データをけす（キーボードX）', 14, VIEW_H - 12, 12, '#c9d3e6', 'left');
   if (erasing) drawOverlay('データを けしますか？', '#ff5a4a', 'Enter ／ Z で けす　　X で やめる', 'おぼえた技と クリアの記録が なくなります');
 }
@@ -1608,18 +1747,19 @@ function wrapText(str, maxW, size) {
 }
 function draw() {
   if (scene === 'title') drawTitle();
+  else if (scene === 'pad') drawPadConfig();
   else if (scene === 'map') drawMap();
   else if (area === 'town') {
     drawTown();
-    if (scene === 'pause') drawOverlay('ポーズ', '#fff', 'Enter ／ Start で再開　　X（パッドは Y）でステージ選択へ');
+    if (scene === 'pause') drawPause('');
   } else {
     drawBackground(camX);
     drawWorld();
     if (boss && boss.state === 'intro') drawCutin(boss.t);
     if (inBattle(boss) || (boss && boss.state === 'dying')) drawBossHud(boss);
-    if (scene === 'pause') drawOverlay('ポーズ', '#fff', 'Enter ／ Start で再開　　R でリトライ　　X（パッドは Y）でステージ選択へ');
+    if (scene === 'pause') drawPause('R でリトライ　　');
     if (scene === 'gameover') drawOverlay('ゲームオーバー', '#ff5a4a', 'R ／ Start でリトライ');
-    if (scene === 'clear') drawOverlay(area === 'boss' ? 'ボスを たおした！' : 'ステージ1 クリア！', '#ffe27a', 'Enter ／ Z ／ B でステージ選択へ');
+    if (scene === 'clear') drawOverlay(area === 'boss' ? 'ボスを たおした！' : 'ステージ1 クリア！', '#ffe27a', `${confirmKeys('Enter', 'Z')} でステージ選択へ`);
     drawHud();
   }
   drawPadCorner();
