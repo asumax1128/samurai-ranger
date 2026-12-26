@@ -624,13 +624,14 @@ const BGM = {
     stage: ['stage_intro', 'stage_loop'],
     boss: ['boss_intro', 'boss_loop'],
     stage2: [null, 'stage2_loop'],
-    win: ['jingle_win', null],     // ボス撃破。1回だけ鳴り、場面が変わっても最後まで鳴らす
+    win: ['jingle_win', null],     // ボス撃破のジングル。1回だけ、最後まで鳴らす。次の曲は終わるまで待つ
   },
 };
 const bgmUrl = name => `bgm/${name}.ogg`;
 const bgmData = {};                // 曲名 -> AudioBuffer。読めなかった曲は null
 let bgmKey = null;                 // 鳴らしている（読み込み待ちを含む）曲
 let bgmStop = null;                // 鳴っている曲を止める関数
+let jingleOn = false;              // ジングルが鳴っている間は true。曲を切り替えない
 
 async function loadBgm(name) {
   try {
@@ -659,7 +660,7 @@ function wantedBgm() {
   return !boss || boss.state === 'dying' ? 'win' : 'boss';
 }
 function updateBgm() {
-  if (!audio || audio.state !== 'running') return;
+  if (!audio || audio.state !== 'running' || jingleOn) return;
   const key = wantedBgm();
   if (key !== bgmKey) {
     if (bgmStop) bgmStop();
@@ -686,7 +687,11 @@ function playBgm([intro, loop]) {
   };
   let at = audio.currentTime + 0.05;
   if (intro) at = start(intro, at, false);
-  if (!loop) return () => {};
+  if (!loop) {
+    jingleOn = true;
+    sources[0].onended = () => { jingleOn = false; };
+    return () => {};
+  }
   start(loop, at, true);
   return () => {
     const t = audio.currentTime;
@@ -704,9 +709,13 @@ function playBgmElement(names) {
     return el;
   });
   let stopped = false;
-  const play = i => { if (!stopped) list[i].play().catch(() => {}); };
+  const play = i => { if (!stopped) list[i].play().catch(() => { if (!loop) jingleOn = false; }); };
   list.at(-1).loop = !!loop;
   if (list.length > 1) list[0].onended = () => play(1);
+  if (!loop) {
+    jingleOn = true;
+    list[0].onended = () => { jingleOn = false; };
+  }
   play(0);
   if (!loop) return () => {};
   return () => { stopped = true; list.forEach(el => el.pause()); };
