@@ -1,5 +1,5 @@
 'use strict';
-// サムライレンジャー 段階8：ステージ2（氷）とボス「フリーズ忍者」
+// サムライレンジャー 段階9：空中↑斬りとチャージ
 
 // ===== 調整用パラメータ（単位：px, フレーム, px/フレーム） =====
 const VIEW_W = 960, VIEW_H = 540, TILE = 48, STEP_MS = 1000 / 60;
@@ -35,6 +35,14 @@ const DIVE = {                   // ↓突き
   shockW: 76, shockH: 28,
 };
 const RISE = { vel: -11, moveSpeed: 1.6, w: 64, h: 70, above: 36 };   // ↑斬り。above: 頭上に出る判定の高さ
+const CHARGE = {                 // チャージ。攻撃ボタンの長押しで溜め、満タンで離すと衝撃波
+  time: 120,                     // 満タンになるまで
+  showFrom: 16,                  // ふつうの斬撃では光らないよう、少し待ってから溜めの演出を出す
+  beat: 13,                      // 溜め音の間隔
+  speed: 13, w: 64, h: 96, damage: 2,
+  heal: 1,                       // 衝撃波で敵を1体倒すごとの回復
+  pose: 14,                      // 発射後に振り抜いた絵を見せる時間（表示だけ）
+};
 const ICE = {                    // 氷の床。地上の歩きだけに効く（空中・ダッシュ・斬撃・技は従来どおり）
   accel: 0.12,                   // 入力した向きへ近づく速さ
   slide: 0.045,                  // 入力を離したときの減速。3.2px/フレームから約2.4タイル滑る
@@ -90,7 +98,7 @@ const CLEAR_TIME = 180;          // クリア表示から自動でステージ�
 
 // ===== セーブ =====
 const SAVE_KEY = 'samuraiRangerSaveV1';
-const SAVE_FLAGS = ['dive', 'rise', 'stageClear', 'bossClear', 'stage2Clear', 'boss2Clear', 'freeze'];
+const SAVE_FLAGS = ['dive', 'rise', 'stageClear', 'bossClear', 'stage2Clear', 'boss2Clear', 'freeze', 'charge'];
 const save = {};
 function loadSave() {
   let data = null;
@@ -599,10 +607,13 @@ const SFX = {
   learn: () => [523, 659, 784, 1047].forEach((f, i) => tone('square', f, f, i < 3 ? 0.14 : 0.7, 0.09, i * 0.13)),
   guard: () => { tone('square', 1900, 1300, 0.09, 0.08); tone('triangle', 2700, 2100, 0.16, 0.12); },
   shard: () => { noise('highpass', 3500, 6500, 0.14, 0.14); tone('triangle', 1500, 800, 0.12, 0.08); },
+  charge: level => tone('triangle', 150 + level * 330, 190 + level * 420, 0.16, 0.05 + level * 0.05),   // level: 0〜1。溜まるほど高く
+  chargeFull: () => { tone('square', 880, 880, 0.08, 0.07); tone('square', 1320, 1320, 0.22, 0.07, 0.08); },
+  blast: () => { noise('bandpass', 700, 4200, 0.4, 0.45); tone('sawtooth', 520, 70, 0.4, 0.16); tone('triangle', 180, 45, 0.45, 0.3); },
   bossKill: () => { noise('lowpass', 3000, 70, 1.4, 0.55); tone('triangle', 240, 28, 1.4, 0.35); },
 };
-function sfx(name) {
-  if (audio && audio.state === 'running') SFX[name]();
+function sfx(name, arg) {
+  if (audio && audio.state === 'running') SFX[name](arg);
 }
 
 // ===== BGM =====
@@ -709,11 +720,13 @@ let sparks;                       // 攻撃を弾いた火花（表示専用）
 let talk;                         // 師匠との会話。会話中でなければ null
 let talkPan = 0;                  // 会話枠の出ぐあい（0〜1）。表示専用
 let waves;                        // 飛んでいる斬撃波
+let blasts;                       // 飛んでいるチャージの衝撃波
 
 function resetGame() {
   enemies = [];
   trails = [];
   waves = [];
+  blasts = [];
   shards = [];
   sparks = [];
   boss = fireball = goal = talk = null;
@@ -753,6 +766,9 @@ function createPlayer(x, y) {
     atk: null, atkBuf: 0, combo: 0, comboTimer: 0,
     skill: null,                   // 出している技：{ kind: 'dive' / 'rise', phase, t, hits }
     diveUsed: false, riseUsed: false,   // 着地するまで、次の↓突き／すべての斬撃を出せない
+    techOk: true,                  // 先行入力の斬撃を技にしてよいか。技の動作中におした分は技にしない
+    charging: false, charge: 0,    // 攻撃ボタンをおし続けているか、溜めたフレーム数
+    blastPose: 0,
     safeX: x, safeY: y,
     anim: { sheet: 'idle', frame: 0, t: 0, land: 0, wasAir: false },   // 表示専用。挙動には使わない
   };
@@ -868,12 +884,17 @@ function updateMap() {
 
 // ===== 街 =====
 const nearMaster = () => area === 'town' && Math.abs(centerX(player) - TOWN.masterX) <= TOWN.talkRange;
-const SKILL_NAMES = { dive: '↓突き', rise: '↑斬り', freeze: '氷の技' };
+const SKILL_NAMES = { dive: '↓突き', rise: '↑斬り', freeze: '氷の技', charge: 'チャージ' };
 function masterTalk() {
   if (!save.dive) return { learn: 'dive', lines: [
     'よく来た、サムライレンジャー。',
     'わしが技を教えよう。空中にいるとき、↓をおしながら斬ると まっすぐ下に突き出す『↓突き』じゃ。',
     '高いところから 敵の頭をねらうのじゃぞ。',
+  ] };
+  if (save.rise && save.bossClear && !save.charge) return { learn: 'charge', lines: [
+    'ボスを倒したおぬしに、もう1つ技を教えよう。『チャージ』じゃ。',
+    '斬撃ボタンを 2秒 おし続けて力をため、体が金色に光ったら 離す。大きな衝撃波が飛ぶぞ。',
+    '衝撃波で敵を倒せば、1体につき HPが1 回復するのじゃ。',
   ] };
   if (save.rise && save.boss2Clear && !save.freeze) return { learn: 'freeze', lines: [
     'なんと、フリーズ忍者まで倒したか！',
@@ -887,7 +908,8 @@ function masterTalk() {
   ] };
   return { learn: 'rise', lines: [
     'おお、ボスを倒したか！',
-    '約束じゃ。地上で ↑をおしながら斬る『↑斬り』を教えよう。真上に斬り上げる技じゃ。',
+    '約束じゃ。↑をおしながら斬る『↑斬り』を教えよう。真上に斬り上げる技で、空中でも1回出せるぞ。',
+    'まだもう1つ、教えたい技がある。覚えたら また話しかけるのじゃぞ。',
   ] };
 }
 function startTalk() {
@@ -897,6 +919,8 @@ function startTalk() {
   player.dir = centerX(player) < TOWN.masterX ? 1 : -1;
   trails = [];
   waves = [];
+  blasts = [];
+  resetCharge(player);
 }
 function updateTalk() {
   if (talk.learnT) {
@@ -933,14 +957,45 @@ function startDive(p) {
   p.jumping = false;
   sfx('slash');
 }
-// ↑斬り：上昇している間、前方から頭上までを斬る
+// ↑斬り：地上でも空中でも出せる。上昇している間、前方から頭上までを斬る
 function startRise(p) {
   p.skill = { kind: 'rise', t: 0, hits: new Set() };
   p.riseUsed = true;
   p.atkBuf = p.coyote = p.combo = p.comboTimer = 0;
   p.vy = RISE.vel;
-  p.onGround = false;
+  p.onGround = p.jumping = false;
   sfx('slash');
+}
+// チャージ：攻撃ボタンをおし続けると溜まり、満タンで離すと衝撃波を放つ。どの動作の最中でも続く
+function resetCharge(p) { p.charging = false; p.charge = 0; }
+function updateCharge(p) {
+  p.blastPose = tick(p.blastPose);
+  if (pressed.has('attack')) { resetCharge(p); p.charging = save.charge; return; }
+  if (!p.charging) return;
+  if (!held('attack')) {
+    if (p.charge >= CHARGE.time) fireBlast(p);
+    resetCharge(p);
+    return;
+  }
+  if (p.charge >= CHARGE.time) return;
+  p.charge++;
+  if (p.charge === CHARGE.time) sfx('chargeFull');
+  else if (p.charge >= CHARGE.showFrom && p.charge % CHARGE.beat === 0) sfx('charge', p.charge / CHARGE.time);
+}
+function fireBlast(p) {
+  const { w, h } = CHARGE;
+  blasts.push({ x: p.dir > 0 ? centerX(p) - 12 : centerX(p) + 12 - w, y: p.y + p.h / 2 - h / 2, w, h, dir: p.dir, t: 0, hits: new Set(), dead: false });
+  p.blastPose = CHARGE.pose;
+  sfx('blast');
+}
+// 地形も敵も突き抜けて進み、画面の外に出たら消える
+function updateBlasts() {
+  for (const b of blasts) {
+    b.t++;
+    b.x += b.dir * CHARGE.speed;
+    if (b.x > camX + VIEW_W || b.x + b.w < camX) b.dead = true;
+  }
+  blasts = blasts.filter(b => !b.dead);
 }
 // 技の動き。技が続いている間は true
 function updateSkill(p, input) {
@@ -1000,24 +1055,26 @@ function updateWaves(p) {
   clearWaves();
 }
 function clearWaves() { waves = waves.filter(w => !w.dead); }
-// 近接の斬撃・技・斬撃波が target に新しく当たった数と、押す向き。1振りにつき同じ相手へは1度だけ
+// 近接の斬撃・技・斬撃波・衝撃波が target に新しく与えるダメージの合計と、押す向き。1振りにつき同じ相手へは1度だけ
+// rise: ↑斬りが当たった　blast: 当たった衝撃波
 function slashHits(target) {
-  const box = attackBox(player), tech = skillBox(player), res = { count: 0, dir: 0, rise: false };
-  const hit = (hits, dir) => {
-    if (hits.has(target)) return;
+  const box = attackBox(player), tech = skillBox(player), res = { damage: 0, dir: 0, rise: false, blast: null };
+  const hit = (hits, dir, damage = ATTACK.damage) => {
+    if (hits.has(target)) return false;
     hits.add(target);
-    res.count++;
+    res.damage += damage;
     res.dir = dir;
+    return true;
   };
   if (box && overlap(box, target)) hit(player.atk.hits, player.dir);
-  if (tech && overlap(tech, target)) {
-    res.rise = player.skill.kind === 'rise' && !player.skill.hits.has(target);
-    hit(player.skill.hits, player.dir);
-  }
+  if (tech && overlap(tech, target) && hit(player.skill.hits, player.dir)) res.rise = player.skill.kind === 'rise';
   for (const w of waves) {
     if (w.dead || !overlap(w, target)) continue;
     w.dead = true;
     hit(w.hits, w.dir);
+  }
+  for (const b of blasts) {
+    if (!b.dead && overlap(b, target) && hit(b.hits, b.dir, CHARGE.damage)) res.blast = b;
   }
   return res;
 }
@@ -1039,12 +1096,14 @@ function hurtPlayer(p, damage, dir) {
 const tick = v => Math.max(0, v - 1);
 
 function updatePlayer(p) {
+  updateCharge(p);
   p.invuln = tick(p.invuln);
   p.dashCd = tick(p.dashCd);
   p.comboTimer = tick(p.comboTimer);
   p.jumpBuf = pressed.has('jump') ? PHYS.jumpBuffer : tick(p.jumpBuf);
   p.dashBuf = pressed.has('dash') ? PHYS.dashBuffer : tick(p.dashBuf);
   p.atkBuf = pressed.has('attack') ? ATTACK.buffer : tick(p.atkBuf);
+  if (pressed.has('attack')) p.techOk = !p.skill;
   p.coyote = p.onGround ? PHYS.coyote : tick(p.coyote);
   if (p.onGround) p.airDashUsed = p.diveUsed = p.riseUsed = false;
 
@@ -1086,8 +1145,8 @@ function updatePlayer(p) {
 
   if (p.atkBuf && !p.atk && !p.dash && !p.riseUsed) {
     if (input) p.dir = input;
-    if (save.dive && !p.onGround && !p.diveUsed && held('down')) startDive(p);
-    else if (save.rise && p.onGround && held('up')) startRise(p);
+    if (save.dive && p.techOk && !p.onGround && !p.diveUsed && held('down')) startDive(p);
+    else if (save.rise && p.techOk && held('up')) startRise(p);
     else startAttack(p);
     if (p.skill) { updateSkill(p, input); return; }
   }
@@ -1147,6 +1206,7 @@ function updateAnim(p) {
   } else if (p.atk) {
     still(p.atk.step === 2 ? 'slashB' : 'slash', ANIM.slashStarts.findLastIndex(start => p.atk.t >= start));
   } else if (p.stun) still('hurt', 0);
+  else if (p.blastPose) still('slash', SHEETS.slash.feet.length - 2);
   else if (Math.abs(p.vx) === PHYS.dashSpeed) still('dash', dashFrame(PHYS.dashTime - p.dash - 1));   // ダッシュ中
   else if (!p.onGround) still('jump', p.vy < 0 ? 0 : 1);
   else if (a.land) still('jump', 2);
@@ -1222,13 +1282,16 @@ function updateEnemy(e) {
 }
 function resolveCombat() {
   for (const e of enemies) {
-    const { count, dir } = slashHits(e);
-    if (count) {
-      e.hp -= ATTACK.damage * count;
+    const { damage, dir, blast } = slashHits(e);
+    if (damage) {
+      e.hp -= damage;
       e.stun = ENEMY.stun;
       e.knockDir = dir;
       sfx('hit');
-      if (e.hp <= 0) sfx('kill');
+      if (e.hp <= 0) {
+        sfx('kill');
+        if (blast) player.hp = Math.min(HURT.maxHp, player.hp + CHARGE.heal);
+      }
     }
   }
   enemies = enemies.filter(e => e.hp > 0 && e.y < STAGE_H + 100);
@@ -1339,9 +1402,9 @@ function clawBox(b) {
 }
 function resolveBossCombat(b, p) {
   if (!inBattle(b)) return;
-  const { count } = slashHits(b);
-  if (count) {
-    b.hp -= ATTACK.damage * count;
+  const { damage } = slashHits(b);
+  if (damage) {
+    b.hp -= damage;
     b.hurtPose = ANIM.bossHurtTime;
     sfx('hit');
     if (b.hp <= 0) {
@@ -1516,10 +1579,11 @@ function resolveNinjaCombat(b, p) {
   if (!inBattle(b)) return;
   const cling = b.state === 'cling';
   if (cling || NINJA_GROUND.includes(b.state)) {     // それ以外（天井・空中）は無敵で、攻撃は素通りする
-    const { count, rise } = slashHits(b);
-    const damage = cling ? (rise ? 1 : 0) : count;   // 壁では↑斬りだけが通る
+    const hit = slashHits(b);
+    const damage = !cling ? hit.damage : hit.rise ? ATTACK.damage : 0;   // 壁では↑斬りだけが通る
+    if (cling && hit.blast) hit.blast.dead = true;   // 衝撃波は、はじかれて消える
     if (damage) {
-      b.hp -= ATTACK.damage * damage;
+      b.hp -= damage;
       b.hurtPose = cling ? 20 : ANIM.bossHurtTime;
       sfx('hit');
       if (b.hp <= 0) {
@@ -1529,7 +1593,7 @@ function resolveNinjaCombat(b, p) {
         sfx('bossKill');
         return;
       }
-    } else if (count) {
+    } else if (hit.damage) {
       sparks.push({ x: centerX(b) + (centerX(p) < centerX(b) ? -1 : 1) * b.w / 2, y: Math.max(b.y + 15, Math.min(b.y + b.h - 5, p.y + p.h / 2)), life: 14 });
       sfx('guard');
     }
@@ -1548,6 +1612,7 @@ function resolveNinjaCombat(b, p) {
 // ===== 1ステップ（1/60秒） =====
 function step() {
   sceneTime++;
+  if (scene !== 'play' && !held('attack')) resetCharge(player);   // ポーズ中に離したら、溜めは消える
   talkPan = Math.max(0, Math.min(1, talkPan + (talk && !talk.learnT ? 1 : -1) / TOWN.panTime));
   const start = pressed.has('pause');
   if (scene === 'title') {
@@ -1577,6 +1642,7 @@ function step() {
     enemies.forEach(updateEnemy);
     updateDown(player);
     updateWaves(player);
+    updateBlasts();
     updateCamera();
   } else if (start) {
     pauseGame();
@@ -1587,6 +1653,7 @@ function step() {
     updateFireball();
     updateShards();
     updateWaves(player);
+    updateBlasts();
     resolveCombat();
     if (scene === 'play') (area === 'boss2' ? resolveNinjaCombat : resolveBossCombat)(boss, player);
     clearWaves();
@@ -1745,11 +1812,65 @@ function drawPlayer(p) {
     drawSprite(t, t.dir, 'dash', t.frame);
   }
   ctx.globalAlpha = 1;
+  const charge = p.charge >= CHARGE.showFrom && p.hp > 0 ? p.charge / CHARGE.time : 0;
+  if (charge) drawChargeAura(p, charge);
   if (!(p.invuln && scene === 'play' && p.invuln % 8 < 4)) {
+    ctx.save();
+    if (charge) {                                         // 体のふちが光る。満タンで青から金に変わる
+      ctx.shadowColor = charge < 1 ? '#1f8bff' : '#ffb000';
+      ctx.shadowBlur = charge < 1 ? 6 + charge * 14 : 22 + 8 * Math.sin(sceneTime / 3);
+      drawSprite(p, p.dir, p.anim.sheet, p.anim.frame);
+    }
     drawSprite(p, p.dir, p.anim.sheet, p.anim.frame);
+    ctx.restore();
   }
+  if (charge) drawChargeSparks(p, charge);
   if (p.skill) drawSkill(p);
   waves.forEach(drawWave);
+  blasts.forEach(drawBlast);
+}
+// 溜めの光の玉。溜まるほど大きく濃くなる
+function drawChargeAura(p, charge) {
+  const full = charge >= 1, x = centerX(p), y = p.y + p.h / 2 - 8;
+  const r = 26 + charge * 26 + (full ? 5 * Math.sin(sceneTime / 3) : 0);
+  const g = ctx.createRadialGradient(x, y, 4, x, y, r);
+  g.addColorStop(0, full ? 'rgba(255,246,190,0.95)' : `rgba(200,240,255,${0.35 + charge * 0.5})`);
+  g.addColorStop(0.55, full ? 'rgba(255,186,30,0.6)' : `rgba(50,140,255,${0.15 + charge * 0.4})`);
+  g.addColorStop(1, full ? 'rgba(255,140,0,0)' : 'rgba(30,110,255,0)');
+  disc(g, x, y, r);
+}
+// 体に吸いこまれる光の粒。満タンでは、下から立ちのぼる
+function drawChargeSparks(p, charge) {
+  const full = charge >= 1, x = centerX(p), y = p.y + p.h / 2 - 8;
+  for (let i = 0; i < 10; i++) {
+    const t = (sceneTime / (full ? 26 : 34) + i * 0.37) % 1, a = i * 2.4;
+    const px = full ? x + Math.sin(a) * 30 : x + Math.cos(a) * 58 * (1 - t);
+    const py = full ? p.y + p.h - t * 84 : y + Math.sin(a) * 50 * (1 - t);
+    const r = full ? 4.5 * (1 - t) : 1.5 + 2.5 * charge * t;
+    disc(full ? '#e07a00' : '#1467d8', px, py, r + 1.5);
+    disc(full ? '#fff3b0' : '#d8f4ff', px, py, r);
+  }
+}
+// 金色の大きな三日月と、後ろに引く光の帯
+function drawBlast(b) {
+  const half = b.h / 2, front = b.w / 2, grow = Math.min(1, 0.6 + b.t * 0.1);
+  ctx.save();
+  ctx.translate(centerX(b), b.y + half);
+  ctx.scale(b.dir * grow, grow);
+  ctx.globalAlpha = 0.55;
+  for (const [y, len] of [[-26, 46], [-10, 78], [8, 64], [24, 40]]) rect('#ffb52e', -front - len + 20, y, len, 4);
+  const shapes = [[-22, 0.4, 1, '#ffcf5a', -14], [0, 1, 1, '#d9480f', 4], [0, 1, 0.9, '#ffb52e', 9], [0, 1, 0.76, '#fff8d8', 14]];
+  for (const [dx, alpha, k, color, inner] of shapes) {
+    const back = -front + 4 + (1 - k) * 20 + dx, tip = front - (1 - k) * 22 + dx;
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(back, -half * k);
+    ctx.quadraticCurveTo(tip * 2 - back, 0, back, half * k);          // 弧の先端がちょうど判定の前の端に届く
+    ctx.quadraticCurveTo(inner * 2 - back, 0, back, -half * k);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 // 技の光と土煙。判定の範囲に合わせて描く
 function drawSkill(p) {
@@ -2031,15 +2152,16 @@ function drawTitle() {
     ['ジャンプ', 'Z ／ K', buttonLabel(padButtons.jump)],
     ['斬撃', 'X ／ J', buttonLabel(padButtons.attack)],
     ['技（街で習得）', '↑ ↓ ＋ 斬撃', '↑ ↓ ＋ 斬撃'],
+    ['チャージ（街で習得）', '斬撃を 長おし', '斬撃を 長おし'],
     ['ダッシュ', 'C ／ L', buttonLabel(padButtons.dash)],
     ['ひっさつわざ', '―', `${buttonLabel(padButtons.special)}（準備中）`],
     ['ポーズ', 'Enter', 'Start'],
     ['リトライ', 'R', 'Start（ゲームオーバー時）'],
   ];
   rows.forEach((row, i) => {
-    const y = 180 + i * 27, color = i ? '#fff' : '#98a1b3';
-    text(row[0], 200, y, 17, '#ffe27a', 'left');
-    text(row[1], 340, y, 17, color, 'left');
+    const y = 176 + i * 25, color = i ? '#fff' : '#98a1b3';
+    text(row[0], 166, y, 17, '#ffe27a', 'left');
+    text(row[1], 360, y, 17, color, 'left');
     text(row[2], 520, y, 17, color, 'left');
   });
   const pad = padName
