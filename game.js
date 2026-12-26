@@ -1,5 +1,5 @@
 'use strict';
-// サムライレンジャー 段階7：ステージ選択・街・技の習得
+// サムライレンジャー 段階8：ステージ2（氷）とボス「フリーズ忍者」
 
 // ===== 調整用パラメータ（単位：px, フレーム, px/フレーム） =====
 const VIEW_W = 960, VIEW_H = 540, TILE = 48, STEP_MS = 1000 / 60;
@@ -35,6 +35,10 @@ const DIVE = {                   // ↓突き
   shockW: 76, shockH: 28,
 };
 const RISE = { vel: -11, moveSpeed: 1.6, w: 64, h: 70, above: 36 };   // ↑斬り。above: 頭上に出る判定の高さ
+const ICE = {                    // 氷の床。地上の歩きだけに効く（空中・ダッシュ・斬撃・技は従来どおり）
+  accel: 0.12,                   // 入力した向きへ近づく速さ
+  slide: 0.045,                  // 入力を離したときの減速。3.2px/フレームから約2.4タイル滑る
+};
 const HURT = { maxHp: 10, invuln: 60, stun: 18, knockX: 4.5, knockY: -6, pitDamage: 2 };
 const ENEMY = { hp: 3, speed: 1.2, damage: 1, stun: 18, knock: 1.5, w: 36, h: 38 };
 const FLYER = {
@@ -56,9 +60,24 @@ const BOSS = {
   death: 60,
 };
 
+const NINJA = {                  // ボス2
+  name: 'フリーズ忍者',
+  hp: 16, w: 40, h: 120, damage: 1,
+  scale: 0.25,
+  ceiling: TILE,                 // 天井の下面のy
+  clingFoot: 100,                // 壁に張り付いたとき、絵の足元が床から何px上か
+  leap: 34, wallJump: 34, cling: 90, kick: 52,   // 各動作の時間
+  shot: { first: 34, gap: 44, speed: 3, spread: 0.7, size: 16, throwSpeed: 3.8 },   // spread: 斜め下の角度（ラジアン）
+  drop: { wait: 14, speed: 12 },
+  land: 20, ground: 164, ready: 16,   // 着地の隙。地上フェイズの長さと、壁へ跳ぶ前のしゃがみ
+  skate: { speed: 3.4, accel: 0.25, time: 46 },
+  throwing: { windup: 18, recover: 20 },
+  claw: { range: 95, windup: 18, active: 12, recover: 16, w: 66, h: 100, top: 12 },
+  death: 110, downAt: 36,        // 倒れ込みのコマに変わる時間
+};
 const ROOM = {                   // ボス部屋（最終スクリーン）
-  col: 100,                      // シャッターの列。部屋の左端で、ステージ1はこの手前まで
-  closeX: 4896,                  // プレイヤーの中心がここを越えたら閉まる
+  col: 100,                      // シャッターの列。部屋の左端で、ステージはこの手前まで（ステージごとに loadTerrain が決める）
+  closeX: 96,                    // プレイヤーの中心が、部屋の左端からここまで進んだら閉まる
   dropTime: 16,                  // シャッターが下りる見た目の時間（当たり判定は即座に固体）
 };
 
@@ -72,7 +91,7 @@ const CLEAR_TIME = 180;          // クリア表示から自動でステージ�
 
 // ===== セーブ =====
 const SAVE_KEY = 'samuraiRangerSaveV1';
-const SAVE_FLAGS = ['dive', 'rise', 'stageClear', 'bossClear'];
+const SAVE_FLAGS = ['dive', 'rise', 'stageClear', 'bossClear', 'stage2Clear', 'boss2Clear', 'freeze'];
 const save = {};
 function loadSave() {
   let data = null;
@@ -178,9 +197,119 @@ const SCREENS = [
     '####################',
   ],
 ];
-const STAGE = SCREENS[0].map((_, r) => SCREENS.map(s => s[r]).join(''));
-const ROWS = STAGE.length, COLS = STAGE[0].length;
-const STAGE_W = COLS * TILE, STAGE_H = ROWS * TILE;
+// ステージ2（氷）。3つの区間とボス部屋2を、横に7画面つなげて全長140列にする。穴も柱も3タイルまで
+const SCREENS2 = [
+  [ // 1: 区間1：低い台、高い台、浮き足場3枚
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '...................#',
+    '................##..',
+    '...........###......',
+    '...P....######......',
+    '####################',
+    '####################',
+  ],
+  [ // 2: 区間1の終わり：穴
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    'F...................',
+    '....................',
+    '##..................',
+    '...##...............',
+    '...................#',
+    'E..............E....',
+    '########..##########',
+    '########..##########',
+  ],
+  [ // 3: 区間2：浮き足場、穴、ドローンと足場、柱（2段・3段）
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '..........F.........',
+    '..................##',
+    '##.......###..##..##',
+    '..............##..##',
+    '###...##############',
+    '###...##############',
+  ],
+  [ // 4: 区間2の終わり：穴
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '.......F............',
+    '....................',
+    '....................',
+    '....E............E..',
+    '##########..########',
+    '##########..########',
+  ],
+  [ // 5: 区間3：柱（3段。手前に1段の足がかり）、穴、細い柱、階段状の足場
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '...##..#..........##',
+    '...##..#.......##...',
+    '..###..#....E.......',
+    '#####..#############',
+    '#####..#############',
+  ],
+  [ // 6: 区間3の終わり：穴、柱3本、ゴールの鳥居
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '........F...........',
+    '.##.................',
+    '...........##.......',
+    '.........#.##.......',
+    '.......#.#.##..E.G..',
+    '###...##############',
+    '###...##############',
+  ],
+  [ // 7: ボス部屋2（左端にシャッター、天井は氷）
+    '####################',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '.............B......',
+    '####################',
+    '####################',
+  ],
+];
+const joinScreens = list => list[0].map((_, r) => list.map(s => s[r]).join(''));
+const STAGE1 = joinScreens(SCREENS), STAGE2 = joinScreens(SCREENS2);
+let STAGE = STAGE1, COLS = STAGE[0].length;   // いま使っている地形。loadTerrain で切り替える
+const ROWS = STAGE.length, STAGE_H = ROWS * TILE;
+const isStage = () => area === 'stage' || area === 'stage2';
+const isBossRoom = () => area === 'boss' || area === 'boss2';
+const isIce = () => area === 'stage2' || area === 'boss2';
+function loadTerrain() {
+  STAGE = isIce() ? STAGE2 : STAGE1;
+  COLS = STAGE[0].length;
+  ROOM.col = COLS - 20;            // どのステージも、最後の1画面がボス部屋
+}
 const CAM_Y = STAGE_H - VIEW_H;   // 縦は下端合わせで固定
 const HINTS = [
   { x: 7 * TILE, y: 330, text: 'ジャンプは長押しで高く' },
@@ -190,8 +319,8 @@ const HINTS = [
 const isTile = (c, r) => r >= 0 && r < ROWS && STAGE[r][c] === '#';
 function isSolid(c, r) {
   if (c < 0 || c >= COLS) return true;    // 左右の端は壁
-  if (area === 'stage' && c >= ROOM.col) return true;   // ステージ1ではシャッターは閉じたまま
-  if (area === 'boss' && (c < ROOM.col || (roomTime && c === ROOM.col))) return true;
+  if (isStage() && c >= ROOM.col) return true;   // ステージではシャッターは閉じたまま
+  if (isBossRoom() && (c < ROOM.col || (roomTime && c === ROOM.col))) return true;
   if (r < 0 || r >= ROWS) return false;   // 上は開放、下は落下
   return isTile(c, r);
 }
@@ -268,8 +397,28 @@ const TILES = {
   metal: { src: 'assets/tiles/tile-r1c2.png', crop: [10, 15, 215, 216] },
   grass: { src: 'assets/tiles/tile-r3c1.png', crop: [16, 64, 213, 158] },
 };
+const ICE_TILES = {
+  block: { src: 'assets/ice-block.png', crop: [6, 6, 204, 205] },
+  platform: { src: 'assets/ice-platform.png', crop: [6, 7, 259, 79] },   // 横に並んだ足場1枚ぶんに引き伸ばす
+  pillar: { src: 'assets/ice-pillar.png', crop: [6, 6, 152, 369] },      // 1列で3段の柱
+  icicle: { src: 'assets/ice-icicle.png', crop: [6, 6, 174, 271] },
+};
+// フリーズ忍者。台帳のとおりの基準点（foot=下端中央、mid=中央、top=上端中央、wall=右辺中央）。全コマ左向き
+// pad: 基準の辺にある透明な余白。床や天井から浮かないように詰める
+const ninjaPose = (name, anchor, pad = 0) => ({ src: `assets/fn-${name}.png`, anchor, pad });
+const NINJA_POSES = {
+  idle: ninjaPose('idle', 'foot', 7), claw: ninjaPose('claw', 'foot', 7), hurt: ninjaPose('hurt', 'foot', 7),
+  skate1: ninjaPose('skate1', 'foot', 18), skate2: ninjaPose('skate2', 'foot', 18),
+  skate3: ninjaPose('skate3', 'foot', 18), skate4: ninjaPose('skate4', 'foot', 18),
+  crouch: ninjaPose('crouch', 'foot', 18), jump: ninjaPose('jump', 'foot', 18), fall: ninjaPose('fall', 'foot', 18),
+  throw1: ninjaPose('throw1', 'foot', 16), throw2: ninjaPose('throw2', 'foot', 16),
+  down1: ninjaPose('down1', 'foot', 16), down2: ninjaPose('down2', 'foot', 16),
+  dive: ninjaPose('dive', 'mid'), aircurl: ninjaPose('aircurl', 'mid'), wallkick: ninjaPose('wallkick', 'mid'), drop: ninjaPose('drop', 'mid'),
+  ceiling: ninjaPose('ceiling', 'top', 16), wallcling: ninjaPose('wallcling', 'wall', 7),
+};
 const PORTRAIT = { src: 'assets/boss-recycle-portrait.png' };
 const BG = { src: 'assets/stage-bg3.jpg', parallax: 0.3 };
+const ICE_BG = { src: 'assets/ice-bg.jpg' };
 const TOWN_BG = { src: 'assets/town-bg.jpg' };
 const ANIM = {
   idleFps: 4, runFps: 9, walkFps: 6, flyFps: 10,
@@ -450,6 +599,8 @@ const SFX = {
   kill: () => { noise('lowpass', 2400, 200, 0.28, 0.3); tone('triangle', 300, 50, 0.28, 0.18); },
   quake: () => { noise('lowpass', 900, 90, 0.25, 0.4); tone('triangle', 140, 45, 0.2, 0.25); },
   learn: () => [523, 659, 784, 1047].forEach((f, i) => tone('square', f, f, i < 3 ? 0.14 : 0.7, 0.09, i * 0.13)),
+  guard: () => { tone('square', 1900, 1300, 0.09, 0.08); tone('triangle', 2700, 2100, 0.16, 0.12); },
+  shard: () => { noise('highpass', 3500, 6500, 0.14, 0.14); tone('triangle', 1500, 800, 0.12, 0.08); },
   bossKill: () => { noise('lowpass', 3000, 70, 1.4, 0.55); tone('triangle', 240, 28, 1.4, 0.35); },
 };
 function sfx(name) {
@@ -494,7 +645,7 @@ function smoothLoop(buf) {
 function wantedBgm() {
   const at = scene === 'pad' ? padReturn : scene;    // 設定画面では、開く前の曲を続ける
   if (['title', 'map', 'gameover'].includes(at) || area === 'town') return 'title';
-  if (area === 'stage') return 'stage';
+  if (isStage()) return 'stage';
   return !boss || boss.state === 'dying' ? 'cleared' : 'boss';
 }
 function updateBgm() {
@@ -551,10 +702,12 @@ function playBgmElement(names) {
 // ===== ゲーム状態 =====
 let scene = 'title';              // title / pad（ボタン設定） / map / play / pause / down（倒れる演出） / gameover / clear
 let sceneTime = 0;
-let area = 'stage';               // 入っている場所：town / stage / boss
+let area = 'stage';               // 入っている場所：town / stage / boss / stage2 / boss2
 let player, enemies, goal, trails, camX;
 let boss;                         // ボス部屋以外と、撃破後は null
 let fireball;
+let shards;                       // フリーズ忍者の氷の弾
+let sparks;                       // 攻撃を弾いた火花（表示専用）
 let talk;                         // 師匠との会話。会話中でなければ null
 let talkPan = 0;                  // 会話枠の出ぐあい（0〜1）。表示専用
 let waves;                        // 飛んでいる斬撃波
@@ -564,16 +717,19 @@ function resetGame() {
   enemies = [];
   trails = [];
   waves = [];
+  shards = [];
+  sparks = [];
   boss = fireball = goal = talk = null;
+  loadTerrain();
   roomTime = talkPan = 0;
   if (area === 'town') player = createPlayer(TOWN.startX, TOWN.floor - 44);
-  if (area === 'boss') player = createPlayer(ROOM.col * TILE + 10, 10 * TILE - 44);   // 開いたシャッターの下
+  if (isBossRoom()) player = createPlayer(ROOM.col * TILE + 10, 10 * TILE - 44);   // 開いたシャッターの下
   STAGE.forEach((row, r) => [...row].forEach((ch, c) => {
-    if (area !== (c < ROOM.col ? 'stage' : 'boss')) return;
+    if (c < ROOM.col ? !isStage() : !isBossRoom()) return;
     const x = c * TILE, bottom = (r + 1) * TILE;
     if (ch === 'P') player = createPlayer(x + 10, bottom - 44);
     if (ch === 'E') enemies.push(createWalker(x + 6, bottom));
-    if (ch === 'B') boss = createBoss(x + TILE / 2, bottom);
+    if (ch === 'B') boss = isIce() ? createNinja(x + TILE / 2, bottom) : createBoss(x + TILE / 2, bottom);
     if (ch === 'F') enemies.push({
       fly: true, x: x + (TILE - FLYER.w) / 2, y: r * TILE + (TILE - FLYER.h) / 2, w: FLYER.w, h: FLYER.h,
       homeX: x + (TILE - FLYER.w) / 2, homeY: r * TILE + (TILE - FLYER.h) / 2,
@@ -681,11 +837,11 @@ function assignButton(action, n) {
 // 入口を越えたらシャッターを閉める
 function updateRoom() {
   if (roomTime) roomTime++;
-  else if (area === 'boss' && centerX(player) > ROOM.closeX) roomTime = 1;
+  else if (isBossRoom() && centerX(player) > ROOM.col * TILE + ROOM.closeX) roomTime = 1;
 }
 function updateCamera() {
   if (area === 'town') camX = 0;
-  else if (area === 'boss') camX = ROOM.col * TILE;
+  else if (isBossRoom()) camX = ROOM.col * TILE;
   else camX = Math.max(0, Math.min((ROOM.col + 1) * TILE - VIEW_W, centerX(player) - VIEW_W / 2));   // 右端は閉じたシャッター
 }
 // クリアを保存して、クリア表示へ
@@ -696,10 +852,13 @@ function clearArea(flag) {
 
 // ===== ステージ選択 =====
 const MAP_NODES = [
-  { area: 'town', name: '街', x: 200, open: () => true },
-  { area: 'stage', name: 'ステージ1', x: 480, open: () => save.dive, clear: 'stageClear', hint: '街で 師匠に 技をならうと ひらくよ' },
-  { area: 'boss', name: 'ボス', x: 760, open: () => save.stageClear, clear: 'bossClear', hint: 'ステージ1を クリアすると ひらくよ' },
+  { area: 'town', name: '街', x: 120, open: () => true },
+  { area: 'stage', name: 'ステージ1', x: 300, open: () => save.dive, clear: 'stageClear', hint: '街で 師匠に 技をならうと ひらくよ' },
+  { area: 'boss', name: 'ボス1', x: 480, open: () => save.stageClear, clear: 'bossClear', hint: 'ステージ1を クリアすると ひらくよ' },
+  { area: 'stage2', name: 'ステージ2', x: 660, open: () => save.bossClear, clear: 'stage2Clear', hint: 'ボス1を たおすと ひらくよ' },
+  { area: 'boss2', name: 'ボス2', x: 840, open: () => save.stage2Clear, clear: 'boss2Clear', hint: 'ステージ2を クリアすると ひらくよ' },
 ];
+const areaNode = () => MAP_NODES.find(n => n.area === area);
 let mapIndex = 0;
 let erasing = false;               // データ初期化の確認中
 function updateMap() {
@@ -717,12 +876,17 @@ function updateMap() {
 
 // ===== 街 =====
 const nearMaster = () => area === 'town' && Math.abs(centerX(player) - TOWN.masterX) <= TOWN.talkRange;
-const SKILL_NAMES = { dive: '↓突き', rise: '↑斬り' };
+const SKILL_NAMES = { dive: '↓突き', rise: '↑斬り', freeze: '氷の技' };
 function masterTalk() {
   if (!save.dive) return { learn: 'dive', lines: [
     'よく来た、サムライレンジャー。',
     'わしが技を教えよう。空中にいるとき、↓をおしながら斬ると まっすぐ下に突き出す『↓突き』じゃ。',
     '高いところから 敵の頭をねらうのじゃぞ。',
+  ] };
+  if (save.rise && save.boss2Clear && !save.freeze) return { learn: 'freeze', lines: [
+    'なんと、フリーズ忍者まで倒したか！',
+    'ならば『氷の技』をさずけよう。水を凍らせて、水の上を歩ける技じゃ。',
+    'ここには水がないが、この先できっと役に立つぞ。',
   ] };
   if (save.rise) return { lines: ['もう教える技はない。あとは実戦あるのみじゃ。'] };
   if (!save.bossClear) return { lines: [
@@ -846,7 +1010,7 @@ function updateWaves(p) {
 function clearWaves() { waves = waves.filter(w => !w.dead); }
 // 近接の斬撃・技・斬撃波が target に新しく当たった数と、押す向き。1振りにつき同じ相手へは1度だけ
 function slashHits(target) {
-  const box = attackBox(player), tech = skillBox(player), res = { count: 0, dir: 0 };
+  const box = attackBox(player), tech = skillBox(player), res = { count: 0, dir: 0, rise: false };
   const hit = (hits, dir) => {
     if (hits.has(target)) return;
     hits.add(target);
@@ -854,7 +1018,10 @@ function slashHits(target) {
     res.dir = dir;
   };
   if (box && overlap(box, target)) hit(player.atk.hits, player.dir);
-  if (tech && overlap(tech, target)) hit(player.skill.hits, player.dir);
+  if (tech && overlap(tech, target)) {
+    res.rise = player.skill.kind === 'rise' && !player.skill.hits.has(target);
+    hit(player.skill.hits, player.dir);
+  }
   for (const w of waves) {
     if (w.dead || !overlap(w, target)) continue;
     w.dead = true;
@@ -893,6 +1060,7 @@ function updatePlayer(p) {
     p.stun--;
     moveX(p, p.vx);
     applyGravity(p);
+    if (!p.stun && isIce()) p.vx = 0;                // のけぞりの勢いでは滑らない
     return;
   }
 
@@ -939,10 +1107,10 @@ function updatePlayer(p) {
   } else if (p.atk && !p.atk.air) {
     p.vx = p.atk.t < ATTACK.lungeTime ? p.dir * ATTACK.lunge[p.atk.step - 1] / ATTACK.lungeTime : 0;
   } else {
-    p.vx = input * PHYS.moveSpeed;
+    p.vx = isIce() && p.onGround ? iceSpeed(p.vx, input) : input * PHYS.moveSpeed;
     if (input && !p.atk) p.dir = input;
   }
-  moveX(p, p.vx);
+  if (moveX(p, p.vx) && isIce() && !p.dash) p.vx = 0;
 
   // 縦移動（ダッシュ中は落下しない）
   if (p.dash) {
@@ -954,6 +1122,12 @@ function updatePlayer(p) {
     applyGravity(p);
   }
   if (p.vy >= 0) p.jumping = false;
+}
+// 氷の上の歩き。目標の速さへ少しずつ近づける。ダッシュの勢いは歩きの速さまで落としてから滑らせる
+function iceSpeed(vx, input) {
+  const max = PHYS.moveSpeed, target = input * max, by = input ? ICE.accel : ICE.slide;
+  const v = Math.max(-max, Math.min(max, vx));
+  return v < target ? Math.min(target, v + by) : Math.max(target, v - by);
 }
 function endDash(p) {
   p.dash = 0;
@@ -984,7 +1158,7 @@ function updateAnim(p) {
   else if (Math.abs(p.vx) === PHYS.dashSpeed) still('dash', dashFrame(PHYS.dashTime - p.dash - 1));   // ダッシュ中
   else if (!p.onGround) still('jump', p.vy < 0 ? 0 : 1);
   else if (a.land) still('jump', 2);
-  else if (p.vx) loop('run', ANIM.runFps);
+  else if (p.vx && !(isIce() && !held('left') && !held('right'))) loop('run', ANIM.runFps);   // 氷で滑っている間は立ちポーズ
   else loop('idle', ANIM.idleFps);
 }
 // ゲームオーバー演出：ノックバックで飛びながら倒れ込み、倒れた状態を見せてからゲームオーバー画面へ
@@ -1084,6 +1258,7 @@ function createBoss(centerX, bottom) {
   };
 }
 const centerX = o => o.x + o.w / 2;
+const bossSpec = () => area === 'boss2' ? NINJA : BOSS;
 function setBossState(b, state) {
   b.state = state;
   b.t = b.climb = 0;
@@ -1198,6 +1373,186 @@ function resolveBossCombat(b, p) {
   }
 }
 
+// ===== ボス2：フリーズ忍者 =====
+// state: wait → intro → leap（天井へ） → ceiling → drop → 地上 → wallJump → cling → kick → ceiling …／ dying
+// 地上: land → skate ⇄ throw、近づかれたら windup → claw → recover。最後に ready（しゃがみ）→ wallJump
+const NINJA_GROUND = ['land', 'skate', 'throw', 'windup', 'claw', 'recover', 'ready'];
+const NINJA_FLOOR = 10 * TILE;
+function createNinja(centerX, bottom) {
+  return {
+    x: centerX - NINJA.w / 2, y: bottom - NINJA.h, w: NINJA.w, h: NINJA.h, vx: 0, vy: 0, onGround: true,
+    dir: -1, hp: NINJA.hp, state: 'wait', t: 0,
+    from: null, to: null,          // 空中の移動の始点と終点
+    shots: 0, groundT: 0, targetX: 0, hurtPose: 0,
+  };
+}
+function setNinjaState(b, state) {
+  b.state = state;
+  b.t = 0;
+  const left = (ROOM.col + 1) * TILE, right = COLS * TILE - b.w, mid = (left + right) / 2;
+  const go = (x, y) => { b.from = { x: b.x, y: b.y }; b.to = { x, y }; };
+  if (state === 'leap') go(b.x, NINJA.ceiling);
+  if (state === 'ceiling') b.shots = 2 + Math.floor(Math.random() * 2);
+  if (state === 'land') b.groundT = b.vx = 0;
+  if (state === 'skate') {                           // プレイヤーから離れた、同じ側の場所へ滑る
+    const side = centerX(b) < centerX(player) ? -1 : 1;
+    b.targetX = Math.max(left + 20, Math.min(right - 20, player.x + side * (150 + Math.random() * 170)));
+  }
+  if (state === 'wallJump') {                        // 近いほうの壁へ。絵の足元が決まった高さになる位置
+    const toLeft = b.x < mid;
+    go(toLeft ? left : right, NINJA_FLOOR - NINJA.clingFoot - 75 - b.h / 2);
+    b.dir = toLeft ? -1 : 1;
+  }
+  if (state === 'cling') b.dir = b.x < mid ? 1 : -1; // 壁に背を向ける
+  if (state === 'kick') {                            // 反対側の天井へ。プレイヤーがそちらにいれば、その上
+    const fromLeft = b.x < mid;
+    go(fromLeft ? Math.max(mid + 40, Math.min(right - 50, player.x)) : Math.min(mid - 40, Math.max(left + 50, player.x)), NINJA.ceiling);
+  }
+}
+// from から to へ動く。lift は途中で浮き上がる高さ。着いたら true
+function ninjaFly(b, time, lift = 0) {
+  const t = Math.min(1, b.t / time);
+  b.x = b.from.x + (b.to.x - b.from.x) * t;
+  b.y = b.from.y + (b.to.y - b.from.y) * t * (2 - t) - lift * Math.sin(Math.PI * t);
+  return t >= 1;
+}
+function addShard(x, y, angle, speed) {
+  const { size } = NINJA.shot;
+  shards.push({ x: x - size / 2, y: y - size / 2, w: size, h: size, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed });
+}
+function updateNinja(b, p) {
+  b.t++;
+  b.hurtPose = tick(b.hurtPose);
+  const gap = centerX(p) - centerX(b), dist = Math.abs(gap);
+  const face = () => { if (gap) b.dir = Math.sign(gap); };
+  const { shot, skate, throwing, claw } = NINJA;
+  switch (b.state) {
+    case 'wait':
+      if (dist <= BOSS.startRange) setNinjaState(b, 'intro');
+      break;
+    case 'intro':
+      if (b.t >= BOSS.intro) setNinjaState(b, 'leap');
+      break;
+    case 'leap':
+      if (ninjaFly(b, NINJA.leap)) setNinjaState(b, 'ceiling');
+      break;
+    case 'ceiling': {
+      face();
+      const n = (b.t - shot.first) / shot.gap;       // 何回目の発射か
+      if (n >= 0 && Number.isInteger(n) && n < b.shots) {
+        for (const a of [-1, 0, 1]) addShard(centerX(b), b.y + 100, Math.PI / 2 + a * shot.spread, shot.speed);
+        sfx('shard');
+      }
+      if (n >= b.shots) setNinjaState(b, 'drop');
+      break;
+    }
+    case 'drop':
+      if (b.t <= NINJA.drop.wait) break;
+      b.y += NINJA.drop.speed;
+      if (b.y + b.h >= NINJA_FLOOR) {
+        b.y = NINJA_FLOOR - b.h;
+        setNinjaState(b, 'land');
+        sfx('quake');
+      }
+      break;
+    case 'land':
+      face();
+      if (b.t >= NINJA.land) setNinjaState(b, 'skate');
+      break;
+    case 'skate': {
+      if (b.groundT >= NINJA.ground) { b.vx = 0; setNinjaState(b, 'ready'); break; }
+      const to = Math.sign(b.targetX - b.x);
+      b.vx = Math.max(-skate.speed, Math.min(skate.speed, b.vx + to * skate.accel));
+      if (moveX(b, b.vx)) b.vx = 0;
+      if (b.vx) b.dir = Math.sign(b.vx);
+      if (dist <= claw.range && b.t > 24) { face(); setNinjaState(b, 'windup'); }
+      else if (b.t >= skate.time) { face(); setNinjaState(b, 'throw'); }
+      break;
+    }
+    case 'throw':
+      if (b.t === throwing.windup) {                 // 手の先から、プレイヤーの体へ向けて飛ばす
+        const x = centerX(b) + b.dir * 60, y = b.y + 14;
+        addShard(x, y, Math.atan2(p.y + p.h / 2 - y, Math.max(40, Math.abs(centerX(p) - x)) * b.dir), shot.throwSpeed);
+        sfx('shard');
+      }
+      if (b.t >= throwing.windup + throwing.recover) setNinjaState(b, 'skate');
+      break;
+    case 'windup':
+      if (b.t >= claw.windup) { setNinjaState(b, 'claw'); sfx('slash'); }
+      break;
+    case 'claw':
+      if (b.t >= claw.active) setNinjaState(b, 'recover');
+      break;
+    case 'recover':
+      if (b.t >= claw.recover) { b.vx = 0; setNinjaState(b, 'skate'); }
+      break;
+    case 'ready':
+      if (b.t >= NINJA.ready) { setNinjaState(b, 'wallJump'); sfx('jump'); }
+      break;
+    case 'wallJump':
+      if (ninjaFly(b, NINJA.wallJump, 60)) setNinjaState(b, 'cling');
+      break;
+    case 'cling':
+      if (b.t >= NINJA.cling) { b.dir = b.x < (ROOM.col + 10) * TILE ? 1 : -1; setNinjaState(b, 'kick'); sfx('jump'); }
+      break;
+    case 'kick':
+      if (ninjaFly(b, NINJA.kick)) setNinjaState(b, 'ceiling');
+      break;
+    case 'dying':
+      if (b.y + b.h < NINJA_FLOOR) { applyGravity(b); b.t = 0; }   // 壁で倒したときは、床に落ちてから倒れる
+      if (b.t >= NINJA.death) boss = null;
+      break;
+  }
+  if (NINJA_GROUND.includes(b.state)) b.groundT++;
+}
+function ninjaClawBox(b) {
+  if (b.state !== 'claw') return null;
+  const { w, h, top } = NINJA.claw;
+  return { x: b.dir > 0 ? b.x + b.w : b.x - w, y: b.y + top, w, h };
+}
+function updateShards() {
+  for (const s of shards) {
+    s.x += s.vx;
+    s.y += s.vy;
+    if (isSolid(toTile(centerX(s)), toTile(s.y + s.h / 2)) || s.y > STAGE_H) s.dead = true;
+  }
+  shards = shards.filter(s => !s.dead);
+  sparks.forEach(s => s.life--);
+  sparks = sparks.filter(s => s.life > 0);
+}
+function resolveNinjaCombat(b, p) {
+  if (!inBattle(b)) return;
+  const cling = b.state === 'cling';
+  if (cling || NINJA_GROUND.includes(b.state)) {     // それ以外（天井・空中）は無敵で、攻撃は素通りする
+    const { count, rise } = slashHits(b);
+    const damage = cling ? (rise ? 1 : 0) : count;   // 壁では↑斬りだけが通る
+    if (damage) {
+      b.hp -= ATTACK.damage * damage;
+      b.hurtPose = cling ? 20 : ANIM.bossHurtTime;
+      sfx('hit');
+      if (b.hp <= 0) {
+        setNinjaState(b, 'dying');
+        b.vy = 0;
+        shards = [];
+        sfx('bossKill');
+        return;
+      }
+    } else if (count) {
+      sparks.push({ x: centerX(b) + (centerX(p) < centerX(b) ? -1 : 1) * b.w / 2, y: Math.max(b.y + 15, Math.min(b.y + b.h - 5, p.y + p.h / 2)), life: 14 });
+      sfx('guard');
+    }
+  }
+  if (p.invuln) return;
+  const claw = ninjaClawBox(b), away = centerX(p) < centerX(b) ? -1 : 1;
+  const touch = overlap(b, p) && !(cling && b.hurtPose);   // 壁で↑斬りを当てた直後は、触れても痛くない
+  if (touch || (claw && overlap(claw, p))) { hurtPlayer(p, NINJA.damage, away); return; }
+  const s = shards.find(s => overlap(s, p));
+  if (s) {
+    s.dead = true;
+    hurtPlayer(p, NINJA.damage, Math.sign(s.vx) || away);
+  }
+}
+
 // ===== 1ステップ（1/60秒） =====
 function step() {
   sceneTime++;
@@ -1238,11 +1593,12 @@ function step() {
     updatePlayer(player);
     updateRoom();
     enemies.forEach(updateEnemy);
-    if (boss) updateBoss(boss, player);
+    if (boss) (area === 'boss2' ? updateNinja : updateBoss)(boss, player);
     updateFireball();
+    updateShards();
     updateWaves(player);
     resolveCombat();
-    if (scene === 'play') resolveBossCombat(boss, player);
+    if (scene === 'play') (area === 'boss2' ? resolveNinjaCombat : resolveBossCombat)(boss, player);
     clearWaves();
     bounceDive(player);
     if (scene === 'play') updateAnim(player);
@@ -1254,8 +1610,7 @@ function step() {
     updateCamera();
     if (scene === 'play') {
       if (area === 'town' && player.x < TOWN.exitX) setScene('map');
-      if (area === 'stage' && overlap(player, goal)) clearArea('stageClear');
-      if (area === 'boss' && !boss) clearArea('bossClear');
+      if ((isStage() && overlap(player, goal)) || (isBossRoom() && !boss)) clearArea(areaNode().clear);
     }
   }
   pressed.clear();
@@ -1289,8 +1644,11 @@ function prerender(img, [sx, sy, sw, sh], w, h) {
 }
 function prepareAssets() {
   for (const t of Object.values(TILES)) t.canvas = prerender(t.img, t.crop, TILE, TILE);
-  const { naturalWidth: w, naturalHeight: h } = BG.img;
-  BG.canvas = prerender(BG.img, [0, 0, w, h], Math.round(w * VIEW_H / h), VIEW_H);
+  for (const bg of [BG, ICE_BG]) {
+    const { naturalWidth: w, naturalHeight: h } = bg.img;
+    bg.canvas = prerender(bg.img, [0, 0, w, h], Math.round(w * VIEW_H / h), VIEW_H);
+  }
+  ICE_TILES.block.canvas = prerender(ICE_TILES.block.img, ICE_TILES.block.crop, TILE, TILE);
   TOWN_BG.canvas = prerender(TOWN_BG.img, [0, 0, TOWN_BG.img.naturalWidth, TOWN_BG.img.naturalHeight], VIEW_W, VIEW_H);
   // 斬撃を受けた瞬間に光らせるための、白いシルエット
   for (const s of [SHEETS.enemyWalk, SHEETS.enemyFly]) {
@@ -1303,15 +1661,15 @@ function prepareAssets() {
   }
   ctx.imageSmoothingQuality = 'high';
 }
-function drawBackground(scroll) {
-  const w = BG.canvas.width;
+function drawBackground(scroll, bg = BG) {
+  const w = bg.canvas.width;
   const offset = Math.round(scroll * BG.parallax);
   for (let i = Math.floor(offset / w); i * w - offset < VIEW_W; i++) {
     const flip = i % 2 === 1;                  // 奇数番目は左右反転して継ぎ目をなくす
     ctx.save();
     ctx.translate(i * w - offset + (flip ? w : 0), 0);
     ctx.scale(flip ? -1 : 1, 1);
-    ctx.drawImage(BG.canvas, 0, 0);
+    ctx.drawImage(bg.canvas, 0, 0);
     ctx.restore();
   }
 }
@@ -1329,19 +1687,22 @@ const isFloating = (c, r) => r < ROWS - 1 && !isTile(c, r + 1);
 function drawWorld() {
   ctx.save();
   ctx.translate(-Math.round(camX), -CAM_Y);
-  const c0 = toTile(camX);
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = c0; c <= c0 + VIEW_W / TILE + 1 && c < COLS; c++) {
-      if (!isTile(c, r)) continue;
-      ctx.drawImage((isFloating(c, r) ? TILES.grass : TILES.metal).canvas, c * TILE, r * TILE);
+  if (isIce()) drawIceTerrain();
+  else {
+    const c0 = toTile(camX);
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = c0; c <= c0 + VIEW_W / TILE + 1 && c < COLS; c++) {
+        if (!isTile(c, r)) continue;
+        ctx.drawImage((isFloating(c, r) ? TILES.grass : TILES.metal).canvas, c * TILE, r * TILE);
+      }
     }
+    for (const h of HINTS) text(h.text, h.x, h.y, 16, '#c9d3e6');
   }
-  for (const h of HINTS) text(h.text, h.x, h.y, 16, '#c9d3e6');
 
   drawShutter();
 
-  if (goal) drawTorii(goal);
-  if (boss) drawBoss(boss);
+  if (goal) drawTorii(goal, isIce() ? '#3fa9dc' : '#d9482b');
+  if (boss) (area === 'boss2' ? drawNinja : drawBoss)(boss);
   for (const e of enemies) {
     const sheet = e.fly ? 'enemyFly' : 'enemyWalk', fps = e.fly ? ANIM.flyFps : ANIM.walkFps;
     const frame = Math.floor(e.animT * fps / 60) % SHEETS[sheet].feet.length;
@@ -1354,13 +1715,39 @@ function drawWorld() {
 
   drawPlayer(player);
   if (fireball) drawFireball(fireball);
+  shards.forEach(drawShard);
+  sparks.forEach(drawSpark);
   ctx.restore();
 }
-function drawTorii(g) {
-  rect('#d9482b', g.x + 10, g.y + 12, 12, g.h - 12);
-  rect('#d9482b', g.x + g.w - 22, g.y + 12, 12, g.h - 12);
-  rect('#d9482b', g.x - 8, g.y, g.w + 16, 14);
-  rect('#d9482b', g.x + 2, g.y + 32, g.w - 4, 9);
+// 氷の地形。浮き足場は1枚の絵を横幅に合わせて伸ばし、1列で3段の柱は柱の絵にする
+function drawIceTerrain() {
+  const image = ({ img, crop }, x, y, w, h) => ctx.drawImage(img, ...crop, x, y, w, h);
+  const isPillar = c => [7, 8, 9].every(r => isTile(c, r)) && !isTile(c - 1, 9) && !isTile(c + 1, 9);
+  const c0 = toTile(camX), c1 = Math.min(COLS - 1, c0 + VIEW_W / TILE + 1);
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = Math.max(0, c0 - 3); c <= c1; c++) {      // 3: 足場の最大の長さ。左に隠れた端から描く
+      if (!isTile(c, r)) continue;
+      if (r > 0 && isFloating(c, r)) {
+        if (isTile(c - 1, r)) continue;
+        let n = 1;
+        while (isTile(c + n, r)) n++;
+        image(ICE_TILES.platform, c * TILE - 3, r * TILE, n * TILE + 6, 44);
+      } else if (r >= 7 && r <= 9 && isPillar(c)) {
+        if (r === 7) image(ICE_TILES.pillar, c * TILE, r * TILE, TILE, 3 * TILE);
+      } else ctx.drawImage(ICE_TILES.block.canvas, c * TILE, r * TILE);
+    }
+  }
+  if (area !== 'boss2') return;
+  for (let i = 0; i < 9; i++) {                            // 天井のつらら（飾り）
+    const h = 46 + i * 29 % 34, w = h * 0.64;
+    image(ICE_TILES.icicle, (ROOM.col + 1.6 + i * 2.1) * TILE, TILE, w, h);
+  }
+}
+function drawTorii(g, color) {
+  rect(color, g.x + 10, g.y + 12, 12, g.h - 12);
+  rect(color, g.x + g.w - 22, g.y + 12, 12, g.h - 12);
+  rect(color, g.x - 8, g.y, g.w + 16, 14);
+  rect(color, g.x + 2, g.y + 32, g.w - 4, 9);
 }
 // 主人公と、残像・技の光・斬撃波
 function drawPlayer(p) {
@@ -1425,7 +1812,7 @@ function drawSkill(p) {
 // ボス部屋の入口。開いているときは天井側に巻き上がっている
 function drawShutter() {
   const x = ROOM.col * TILE, top = CAM_Y, floor = 10 * TILE, open = top + 90;
-  const t = area === 'stage' ? 1 : Math.min(1, roomTime / ROOM.dropTime), bottom = open + (floor - open) * t * t;
+  const t = isStage() ? 1 : Math.min(1, roomTime / ROOM.dropTime), bottom = open + (floor - open) * t * t;
   for (let y = bottom - 28; y > top - 16; y -= 16) {      // 横板
     rect('#5b6472', x + 4, y, TILE - 8, 16);
     rect('#8b95a5', x + 4, y, TILE - 8, 3);
@@ -1545,30 +1932,111 @@ function drawFireball(f) {
   disc('#6dff6a', x, y, 10 + flick);
   disc('#f2ffd8', x + f.dir * 2, y, 5);
 }
+function ninjaPoseName(b) {
+  if (b.state === 'dying') return b.y + b.h < NINJA_FLOOR ? 'hurt' : b.t < NINJA.downAt ? 'down1' : 'down2';
+  if (b.hurtPose) return 'hurt';
+  switch (b.state) {
+    case 'leap': return b.t < 20 ? 'jump' : 'aircurl';
+    case 'ceiling': return 'ceiling';
+    case 'drop': return 'drop';
+    case 'land': case 'windup': case 'recover': case 'ready': return 'crouch';
+    case 'skate': return Math.abs(b.vx) < 1 ? 'crouch' : `skate${Math.floor(b.t / 6) % 4 + 1}`;
+    case 'throw': return b.t < NINJA.throwing.windup ? 'throw1' : 'throw2';
+    case 'claw': return 'claw';
+    case 'wallJump': return 'jump';
+    case 'cling': return 'wallcling';
+    case 'kick': return b.t < 14 ? 'wallkick' : b.t < 40 ? 'dive' : 'aircurl';
+    default: return 'idle';
+  }
+}
+function drawNinja(b) {
+  const name = ninjaPoseName(b), { img, anchor, pad } = NINJA_POSES[name];
+  const w = img.naturalWidth, h = img.naturalHeight, k = NINJA.scale;
+  let x = centerX(b), y = b.y + b.h, ax = w / 2, ay = h - pad;      // foot
+  if (b.state === 'cling' && name === 'hurt') x += b.dir * 32;      // 壁の向こうへはみ出さないように
+  if (anchor === 'mid') { y = b.y + b.h / 2; ay = h / 2; }
+  if (anchor === 'top') { y = b.y; ay = pad; }
+  if (anchor === 'wall') { x = b.dir < 0 ? b.x + b.w : b.x; y = b.y + b.h / 2; ax = w - pad; ay = h / 2; }
+  ctx.save();
+  if (b.state === 'dying') ctx.globalAlpha = Math.min(1, (NINJA.death - b.t) / 50);
+  ctx.translate(Math.round(x), Math.round(y));
+  ctx.scale(-b.dir * k, k);
+  ctx.drawImage(img, -ax, -ay);
+  ctx.restore();
+  const box = ninjaClawBox(b);                       // 爪の軌跡。実際に当たる範囲いっぱいに描く
+  if (box) {
+    const near = b.dir > 0 ? box.x : box.x + box.w, far = b.dir > 0 ? box.x + box.w : box.x;
+    ctx.save();
+    ctx.globalAlpha = 0.9 - b.t / NINJA.claw.active * 0.4;
+    for (const [color, g] of [['#1f6bff', 0], ['#e6f8ff', 5]]) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(near, box.y + g);
+      ctx.quadraticCurveTo(far * 2 - near - b.dir * g * 2, box.y + box.h / 2, near, box.y + box.h - g);
+      ctx.quadraticCurveTo(near + (far - near) * 1.3, box.y + box.h / 2, near, box.y + g);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+// 進む向きにとがった氷片
+function drawShard(s) {
+  ctx.save();
+  ctx.translate(centerX(s), s.y + s.h / 2);
+  ctx.rotate(Math.atan2(s.vy, s.vx));
+  for (const [color, a, b] of [['#12408f', 19, 10], ['#5cc8ff', 16, 7], ['#f2fcff', 9, 3]]) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(a, 0);
+    ctx.lineTo(0, -b);
+    ctx.lineTo(-a * 0.8, 0);
+    ctx.lineTo(0, b);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+function drawSpark(s) {
+  const r = 8 + (14 - s.life) * 2;
+  ctx.save();
+  ctx.translate(s.x, s.y);
+  ctx.globalAlpha = s.life / 14;
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 8; i++) {
+    ctx.rotate(Math.PI / 4);
+    ctx.strokeStyle = i % 2 ? '#ff9d2e' : '#fff3b0';
+    ctx.beginPath();
+    ctx.moveTo(r * 0.4, 0);
+    ctx.lineTo(r, 0);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
 // 登場カットイン：立ち絵と名前の帯
 function drawCutin(t) {
-  const top = 90, h = 200;
+  const top = 90, h = 200, ninja = area === 'boss2';
+  const back = ninja ? 'rgba(6,20,44,0.88)' : 'rgba(6,28,18,0.88)', line = ninja ? '#7fd8ff' : '#6dff6a';
   const slide = Math.max(0, 1 - t / 12) + Math.max(0, (t - (BOSS.intro - 10)) / 10);   // 入りと抜け
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, top, VIEW_W, h);
   ctx.clip();
   ctx.globalAlpha = 1 - Math.min(1, slide);
-  rect('rgba(6,28,18,0.88)', 0, top, VIEW_W, h);
-  rect('#6dff6a', 0, top, VIEW_W, 4);
-  rect('#6dff6a', 0, top + h - 4, VIEW_W, 4);
+  rect(back, 0, top, VIEW_W, h);
+  rect(line, 0, top, VIEW_W, 4);
+  rect(line, 0, top + h - 4, VIEW_W, 4);
   ctx.globalAlpha = 1;
-  const img = PORTRAIT.img, w = 250;
+  const img = (ninja ? NINJA_POSES.idle : PORTRAIT).img, w = 250;
   ctx.drawImage(img, 610 + slide * 400, top + 8, w, w * img.naturalHeight / img.naturalWidth);
-  text(BOSS.name, 330 - slide * 700, top + 122, 60, '#d6ffc4');
+  text(bossSpec().name, 330 - slide * 700, top + 122, 60, ninja ? '#d8f4ff' : '#d6ffc4');
   ctx.restore();
 }
 function drawBossHud(b) {
   const w = 400, x = (VIEW_W - w) / 2;
-  text(BOSS.name, VIEW_W / 2, 492, 18, '#d6ffc4');
+  const spec = bossSpec();
+  text(spec.name, VIEW_W / 2, 492, 18, spec === NINJA ? '#d8f4ff' : '#d6ffc4');
   rect('#000', x - 2, 500, w + 4, 20);
   rect('#6b2020', x, 502, w, 16);
-  rect(b.healed ? '#ffb13b' : '#59d957', x, 502, w * Math.max(0, b.hp) / BOSS.hp, 16);
+  rect(spec === NINJA ? '#5cc8ff' : b.healed ? '#ffb13b' : '#59d957', x, 502, w * Math.max(0, b.hp) / spec.hp, 16);
 }
 function drawHud() {
   text('HP', 20, 37, 18, '#fff', 'left');
@@ -1661,7 +2129,7 @@ function drawMap() {
   MAP_NODES.forEach((n, i) => {
     const open = n.open();
     disc(i === mapIndex ? '#ffe27a' : '#0a1230', n.x, y, 48);
-    disc(open ? { town: '#4f9d69', stage: '#3f7fc4', boss: '#8c4bb0' }[n.area] : '#565c68', n.x, y, 42);
+    disc(open ? { town: '#4f9d69', stage: '#3f7fc4', boss: '#8c4bb0', stage2: '#2c5f9e', boss2: '#33408f' }[n.area] : '#565c68', n.x, y, 42);
     if (open) drawNodeIcon(n.area, n.x, y);
     else drawLock(n.x, y);
     text(n.name, n.x, y + 82, 24, open ? '#fff' : '#98a1b3');
@@ -1684,11 +2152,25 @@ function drawNodeIcon(kind, x, y) {
     ctx.lineTo(x, y - 25);
     ctx.lineTo(x + 27, y - 3);
     ctx.fill();
-  } else if (kind === 'stage') {                          // 鳥居
-    rect('#ff6a4a', x - 25, y - 21, 50, 7);
-    rect('#ff6a4a', x - 19, y - 8, 38, 5);
-    rect('#ff6a4a', x - 16, y - 16, 6, 38);
-    rect('#ff6a4a', x + 10, y - 16, 6, 38);
+  } else if (kind === 'stage' || kind === 'stage2') {      // 鳥居
+    const color = kind === 'stage' ? '#ff6a4a' : '#8fe0ff';
+    rect(color, x - 25, y - 21, 50, 7);
+    rect(color, x - 19, y - 8, 38, 5);
+    rect(color, x - 16, y - 16, 6, 38);
+    rect(color, x + 10, y - 16, 6, 38);
+  } else if (kind === 'boss2') {                          // フリーズ忍者の顔（とがった笠と目）
+    ctx.fillStyle = '#d8f4ff';
+    ctx.beginPath();
+    ctx.moveTo(x - 32, y - 14);
+    ctx.lineTo(x, y - 22);
+    ctx.lineTo(x + 32, y - 14);
+    ctx.lineTo(x + 13, y + 4);
+    ctx.lineTo(x, y + 22);
+    ctx.lineTo(x - 13, y + 4);
+    ctx.fill();
+    rect('#14204a', x - 13, y - 5, 26, 8);
+    rect('#5cc8ff', x - 9, y - 3, 6, 4);
+    rect('#5cc8ff', x + 3, y - 3, 6, 4);
   } else {                                                // ボスの顔（目と口）
     disc('#59d957', x, y, 24);
     ctx.fillStyle = '#10261a';
@@ -1753,13 +2235,13 @@ function draw() {
     drawTown();
     if (scene === 'pause') drawPause('');
   } else {
-    drawBackground(camX);
+    drawBackground(camX, isIce() ? ICE_BG : BG);
     drawWorld();
     if (boss && boss.state === 'intro') drawCutin(boss.t);
     if (inBattle(boss) || (boss && boss.state === 'dying')) drawBossHud(boss);
     if (scene === 'pause') drawPause('R でリトライ　　');
     if (scene === 'gameover') drawOverlay('ゲームオーバー', '#ff5a4a', 'R ／ Start でリトライ');
-    if (scene === 'clear') drawOverlay(area === 'boss' ? 'ボスを たおした！' : 'ステージ1 クリア！', '#ffe27a', `${confirmKeys('Enter', 'Z')} でステージ選択へ`);
+    if (scene === 'clear') drawOverlay(isBossRoom() ? 'ボスを たおした！' : `${areaNode().name} クリア！`, '#ffe27a', `${confirmKeys('Enter', 'Z')} でステージ選択へ`);
     drawHud();
   }
   drawPadCorner();
@@ -1785,7 +2267,7 @@ resetGame();
 new Set(Object.values(BGM.tracks).flat().filter(Boolean)).forEach(loadBgm);   // 完了を待たずにゲームは始まる
 rect('#0b0d12', 0, 0, VIEW_W, VIEW_H);
 text('読み込み中…', VIEW_W / 2, VIEW_H / 2, 22);
-Promise.all([...Object.values(SHEETS), ...Object.values(TILES), BG, TOWN_BG, PORTRAIT].map(loadImage)).then(() => {
+Promise.all([...Object.values(SHEETS), ...Object.values(TILES), ...Object.values(ICE_TILES), ...Object.values(NINJA_POSES), BG, ICE_BG, TOWN_BG, PORTRAIT].map(loadImage)).then(() => {
   prepareAssets();
   pressed.clear();                             // 読み込み中の入力は捨てる
   requestAnimationFrame(t => { lastTime = t; requestAnimationFrame(frame); });

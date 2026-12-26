@@ -1,0 +1,150 @@
+{
+ "freeze": [
+  {
+   "file": "fn-idle.png",
+   "w": 293,
+   "h": 615,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-claw.png",
+   "w": 659,
+   "h": 543,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-hurt.png",
+   "w": 429,
+   "h": 569,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-skate1.png",
+   "w": 708,
+   "h": 637,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-skate2.png",
+   "w": 738,
+   "h": 637,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-skate3.png",
+   "w": 754,
+   "h": 637,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-skate4.png",
+   "w": 757,
+   "h": 637,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-jump.png",
+   "w": 748,
+   "h": 637,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-fall.png",
+   "w": 708,
+   "h": 689,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-crouch.png",
+   "w": 625,
+   "h": 609,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-dive.png",
+   "w": 1009,
+   "h": 535,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-aircurl.png",
+   "w": 419,
+   "h": 589,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-ceiling.png",
+   "w": 660,
+   "h": 490,
+   "anchor": "top-center"
+  },
+  {
+   "file": "fn-throw1.png",
+   "w": 679,
+   "h": 633,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-throw2.png",
+   "w": 964,
+   "h": 636,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-down1.png",
+   "w": 614,
+   "h": 521,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-down2.png",
+   "w": 956,
+   "h": 304,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-wallcling.png",
+   "w": 323,
+   "h": 614,
+   "anchor": "side (check at integration)"
+  },
+  {
+   "file": "fn-wallkick.png",
+   "w": 490,
+   "h": 478,
+   "anchor": "bottom-center"
+  },
+  {
+   "file": "fn-drop.png",
+   "w": 262,
+   "h": 692,
+   "anchor": "top-center (head-down pose, anchor at body center)"
+  }
+ ],
+ "items": [
+  {
+   "file": "ice-block.png",
+   "w": 216,
+   "h": 217,
+   "anchor": "top-left (native size)"
+  },
+  {
+   "file": "ice-platform.png",
+   "w": 271,
+   "h": 92,
+   "anchor": "top-left (native size)"
+  },
+  {
+   "file": "ice-pillar.png",
+   "w": 164,
+   "h": 381,
+   "anchor": "top-left (native size)"
+  },
+  {
+   "file": "ice-icicle.png",
+   "w": 186,
+   "h": 283,
+   "anchor": "top-left (native size)"
+  }
+ ]
+}
