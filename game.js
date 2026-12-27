@@ -991,11 +991,11 @@ function clearArea(flag) {
 const MAP_NODES = [
   { area: 'town', name: '街', x: 120, y: 215, right: 1, open: () => true },
   { area: 'stage', name: 'ステージ1', x: 270, y: 215, from: 0, left: 0, right: 2, open: () => save.dive, clear: 'stageClear', hint: '街で 師匠に 技をならうと ひらくよ' },
-  { area: 'boss', name: 'ボス1', x: 420, y: 215, from: 1, left: 1, right: 3, open: () => save.stageClear, clear: 'bossClear', hint: 'ステージ1を クリアすると ひらくよ' },
-  { area: 'stage2', name: 'ステージ2', x: 570, y: 215, from: 2, left: 2, right: 4, down: 5, open: () => save.bossClear, clear: 'stage2Clear', hint: 'ボス1を たおすと ひらくよ' },
-  { area: 'boss2', name: 'ボス2', x: 760, y: 215, from: 3, left: 3, down: 6, open: () => save.stage2Clear, clear: 'boss2Clear', hint: 'ステージ2を クリアすると ひらくよ' },
-  { area: 'stage3', name: 'ステージ3', x: 662, y: 385, from: 3, left: 3, up: 3, right: 6, open: () => save.bossClear, clear: 'stage3Clear', hint: 'ボス1を たおすと ひらくよ' },
-  { area: 'boss3', name: 'ボス3', x: 836, y: 385, from: 5, left: 5, up: 4, open: () => save.stage3Clear, clear: 'boss3Clear', hint: 'ステージ3を クリアすると ひらくよ' },
+  { area: 'boss', name: 'ボス1', x: 420, y: 215, from: 1, left: 1, right: 3, up: 3, down: 5, open: () => save.stageClear, clear: 'bossClear', hint: 'ステージ1を クリアすると ひらくよ' },
+  { area: 'stage2', name: 'ステージ2', x: 640, y: 150, from: 2, left: 2, right: 4, down: 5, open: () => save.bossClear, clear: 'stage2Clear', hint: 'ボス1を たおすと ひらくよ' },
+  { area: 'boss2', name: 'ボス2', x: 820, y: 150, from: 3, left: 3, down: 6, open: () => save.stage2Clear, clear: 'boss2Clear', hint: 'ステージ2を クリアすると ひらくよ' },
+  { area: 'stage3', name: 'ステージ3', x: 640, y: 390, from: 2, left: 2, up: 3, right: 6, open: () => save.bossClear, clear: 'stage3Clear', hint: 'ボス1を たおすと ひらくよ' },
+  { area: 'boss3', name: 'ボス3', x: 820, y: 390, from: 5, left: 5, up: 4, open: () => save.stage3Clear, clear: 'boss3Clear', hint: 'ステージ3を クリアすると ひらくよ' },
 ];
 const areaNode = () => MAP_NODES.find(n => n.area === area);
 let mapIndex = 0;
@@ -2687,12 +2687,12 @@ function drawPadConfig() {
     ? (padName ? 'パッドのボタンを 押してください　　Esc で キャンセル' : 'パッドが つながっていません　　Esc で キャンセル')
     : `↑ ↓ で えらぶ　　${confirmKeys('Enter', 'Start')} で けってい　　Esc で もどる`, VIEW_W / 2, 496, 18);
 }
-// ステージ選択：1本の道と、ステージ2からの分かれ道
+// ステージ選択：1本の道と、ボス1から先の2つのルート
 function drawMap() {
   drawBackground(0);
   rect('rgba(8,10,18,0.55)', 0, 0, VIEW_W, VIEW_H);
   text('ステージ選択', VIEW_W / 2, 58, 36, '#ffe27a');
-  for (const [outline, width] of [[true, 18], [false, 12]]) {   // 道。ステージ2で二またに分かれる
+  for (const [outline, width] of [[true, 18], [false, 12]]) {   // 道。ボス1で二またに分かれる
     for (const n of MAP_NODES.slice(1)) {
       const from = MAP_NODES[n.from];
       ctx.strokeStyle = outline ? '#0a1230' : n.open() ? '#e8c98a' : '#6b7180';
