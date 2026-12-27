@@ -1,5 +1,5 @@
 'use strict';
-// サムライレンジャー 段階10：ステージ2のBGMとボス撃破ジングル
+// サムライレンジャー 段階11：ステージ3（水）とボス「ジューマン」、2段ジャンプ
 
 // ===== 調整用パラメータ（単位：px, フレーム, px/フレーム） =====
 const VIEW_W = 960, VIEW_H = 540, TILE = 48, STEP_MS = 1000 / 60;
@@ -83,6 +83,21 @@ const NINJA = {                  // ボス2
   claw: { range: 95, windup: 18, active: 12, recover: 16, w: 66, h: 100, top: 12 },
   death: 110, downAt: 36,        // 倒れ込みのコマに変わる時間
 };
+const JUMAN = {                  // ボス3。いつでも攻撃が当たる
+  name: 'ジューマン',
+  hp: 20, w: 44, h: 120, damage: 1,
+  scale: 0.25,
+  startRange: 520,               // 中央の水場を渡らなくても戦いが始まる距離
+  keep: [150, 270],              // プレイヤーとの距離。この間でそのつど決める
+  heights: [6, 60, 140],         // 浮く高さ（床から足まで）。この中を上下に動く
+  maxHeight: 190,
+  hover: { min: 70, max: 120, change: 42, speed: 3, rise: 5 },   // change: 高さを変える間隔
+  aim: 28,
+  ring: { gap: 26, speed: 4.2, w: 24, h: 52, from: 60 },   // from: 足元から輪の中心まで
+  slash: { range: 95, windup: 14, active: 10, recover: 12, w: 70, h: 110, wait: 50 },   // wait: 次に斬るまでの間
+  retreat: { time: 46, speed: 7, distance: 310 },
+  death: 120, downAt: 24,
+};
 const ROOM = {                   // ボス部屋（最終スクリーン）。左右とも画面の端が壁
   col: 100,                      // 部屋の左端の列。ステージはこの手前まで（ステージごとに loadTerrain が決める）
   startX: 82,                    // 開始位置。部屋の左端からの距離
@@ -98,7 +113,7 @@ const CLEAR_TIME = 180;          // クリア表示から自動でステージ�
 
 // ===== セーブ =====
 const SAVE_KEY = 'samuraiRangerSaveV1';
-const SAVE_FLAGS = ['dive', 'rise', 'stageClear', 'bossClear', 'stage2Clear', 'boss2Clear', 'freeze', 'charge'];
+const SAVE_FLAGS = ['dive', 'rise', 'stageClear', 'bossClear', 'stage2Clear', 'boss2Clear', 'freeze', 'charge', 'stage3Clear', 'boss3Clear', 'doubleJump'];
 const save = {};
 function loadSave() {
   let data = null;
@@ -305,15 +320,76 @@ const SCREENS2 = [
     '####################',
   ],
 ];
+// ステージ3（水）。3つの区間とボス部屋3。福山の設計図の並びどおり。区間ごとに長さが違う
+// ~ = 水場  = 浮き足場  I = 柱（当たり判定は # と同じ）  K = 2段ジャンプの奥義書
+const SCREENS3 = [
+  [ // 区間1：柱と足場、穴、足場3枚、水場、穴、柱3本
+    '......................................................',
+    '......................................................',
+    '......................................................',
+    '......................................................',
+    '......................................................',
+    '.........F...................==.......................',
+    '..............F....==....==.....==.==........==.......',
+    '............==..II.........................I..........',
+    '......==.I......II....==................==.I....II.I..',
+    '...P.....I......II..E...E..................I....II.I..',
+    '##############..###########~~~~~~~~~~~##..############',
+    '##############..###########~~~~~~~~~~~##..############',
+  ],
+  [ // 区間2：柱3本、大きい水場、その奥の隠し部屋（上は柱2本）、足場のない水場、穴、柱
+    '........................................................',
+    '........................................................',
+    '........................................................',
+    '................F.......................................',
+    '..............................F.......II................',
+    '....F.............................I...II..F.............',
+    '............==.==.==..............I...II................',
+    '.........I................##############.......==.......',
+    '......I..I............==...............#.............I..',
+    '...I..I..I...........................K.#.......E.....I..',
+    '##########~~~~~~~~~~~~~~~~~~~~~~~~~~####~~~~~#####..####',
+    '##########~~~~~~~~~~~~~~~~~~~~~~~~~~####~~~~~#####..####',
+  ],
+  [ // 区間3：穴、柱2本（奥に1段低い足がかり）、長い足場、水場、柱3本、ゴールの鳥居
+    '......................................................',
+    '......................................................',
+    '......................................................',
+    '......................................................',
+    '.....................F................................',
+    '...................................F..................',
+    '......F..........====..==.....................==......',
+    '...............I.....................==....I.....=....',
+    '...==....==.I..II...............I.......I..I..........',
+    '............I..II..E............I..E....I..I..E....G..',
+    '######..###############~~~~~~~########################',
+    '######..###############~~~~~~~########################',
+  ],
+  [ // ボス部屋3：両端が地面、中央が水場
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '....................',
+    '...............B....',
+    '######~~~~~~~~######',
+    '######~~~~~~~~######',
+  ],
+];
 const joinScreens = list => list[0].map((_, r) => list.map(s => s[r]).join(''));
-const STAGE1 = joinScreens(SCREENS), STAGE2 = joinScreens(SCREENS2);
+const STAGE1 = joinScreens(SCREENS), STAGE2 = joinScreens(SCREENS2), STAGE3 = joinScreens(SCREENS3);
 let STAGE = STAGE1, COLS = STAGE[0].length;   // いま使っている地形。loadTerrain で切り替える
 const ROWS = STAGE.length, STAGE_H = ROWS * TILE;
-const isStage = () => area === 'stage' || area === 'stage2';
-const isBossRoom = () => area === 'boss' || area === 'boss2';
+const isStage = () => area.startsWith('stage');
+const isBossRoom = () => area.startsWith('boss');
 const isIce = () => area === 'stage2' || area === 'boss2';
+const isWater = () => area === 'stage3' || area === 'boss3';
 function loadTerrain() {
-  STAGE = isIce() ? STAGE2 : STAGE1;
+  STAGE = isIce() ? STAGE2 : isWater() ? STAGE3 : STAGE1;
   COLS = STAGE[0].length;
   ROOM.col = COLS - 20;            // どのステージも、最後の1画面がボス部屋
 }
@@ -323,12 +399,23 @@ const HINTS = [
   { x: 65.5 * TILE, y: 330, text: 'ジャンプ中にダッシュで飛び越える →' },
 ];
 
-const isTile = (c, r) => r >= 0 && r < ROWS && STAGE[r][c] === '#';
+const isTile = (c, r) => r >= 0 && r < ROWS && '#=I'.includes(STAGE[r][c] ?? '.');
+const isPool = (c, r) => r >= 0 && r < ROWS && STAGE[r][c] === '~';
+const WATER_Y = 10 * TILE;         // 水面の高さ（地面と同じ）
+const frozen = new Map();          // 凍った水場の列 -> 凍って見え始める時刻。ステージに入るたびに元に戻る
+// 列 c を含む、つながった水場全体を凍らせる。見た目は c から左右へ広がる
+function freezePool(c) {
+  let a = c, b = c;
+  while (isPool(a - 1, 10)) a--;
+  while (isPool(b + 1, 10)) b++;
+  for (let i = a; i <= b; i++) frozen.set(i, waterTime + Math.abs(i - c) * 2);
+  sfx('freeze');
+}
 function isSolid(c, r) {
   if (c < 0 || c >= COLS) return true;    // 左右の端は壁
   if (isStage() ? c >= ROOM.col : isBossRoom() && c < ROOM.col) return true;   // ステージとボス部屋の境目も壁
   if (r < 0 || r >= ROWS) return false;   // 上は開放、下は落下
-  return isTile(c, r);
+  return isTile(c, r) || (frozen.has(c) && isPool(c, r));
 }
 const toTile = v => Math.floor(v / TILE);
 const EPS = 0.001;
@@ -359,6 +446,9 @@ function moveY(o, dy) {
     return;
   }
   const r = toTile(dy > 0 ? o.y + o.h - EPS : o.y);
+  if (dy > 0 && o === player && save.freeze && isWater()) {       // 氷の技：水面に着いた瞬間に凍らせる
+    for (let c = toTile(o.x); c <= toTile(o.x + o.w - EPS); c++) if (isPool(c, r) && !frozen.has(c)) freezePool(c);
+  }
   for (let c = toTile(o.x); c <= toTile(o.x + o.w - EPS); c++) {
     if (isSolid(c, r)) {
       if (dy > 0) { o.y = r * TILE - o.h; o.onGround = true; }
@@ -409,6 +499,18 @@ const ICE_TILES = {
   pillar: { src: 'assets/ice-pillar.png', crop: [6, 6, 152, 369] },      // 1列で3段の柱
   icicle: { src: 'assets/ice-icicle.png', crop: [6, 6, 174, 271] },
 };
+const WATER_TILES = {
+  block: { src: 'assets/water-block.png', crop: [0, 240, 1024, 548] },      // 4列×2段ぶん
+  pillar: { src: 'assets/water-pillar.png', crop: [85, 0, 587, 1344] },
+  platform: { src: 'assets/water-platform.png', crop: [83, 190, 1178, 485] },
+  surface: { src: 'assets/water-surface.png', crop: [0, 161, 2048, 351] },
+};
+// ジューマン。全コマ右向きで、足元は foot（画像の上端から足の先まで）
+const jumanPose = (name, foot) => ({ src: `assets/jm2-${name}.png`, foot });
+const JUMAN_POSES = {
+  idle: jumanPose('idle', 600), hover: jumanPose('hover', 594), aim: jumanPose('aim', 582), fire: jumanPose('fire', 580),
+  slash: jumanPose('slash', 584), jump: jumanPose('jump', 580), hurt: jumanPose('hurt', 553), down: jumanPose('down', 507),
+};
 // フリーズ忍者。台帳のとおりの基準点（foot=下端中央、mid=中央、top=上端中央、wall=右辺中央）。全コマ左向き
 // pad: 基準の辺にある透明な余白。床や天井から浮かないように詰める
 const ninjaPose = (name, anchor, pad = 0) => ({ src: `assets/fn-${name}.png`, anchor, pad });
@@ -425,6 +527,7 @@ const NINJA_POSES = {
 const PORTRAIT = { src: 'assets/boss-recycle-portrait.png' };
 const BG = { src: 'assets/stage-bg3.jpg', parallax: 0.3 };
 const ICE_BG = { src: 'assets/ice-bg.jpg' };
+const WATER_BG = { src: 'assets/water-bg.jpg' };
 const TOWN_BG = { src: 'assets/town-bg.jpg' };
 const ANIM = {
   idleFps: 4, runFps: 9, walkFps: 6, flyFps: 10,
@@ -610,6 +713,9 @@ const SFX = {
   charge: level => tone('triangle', 150 + level * 330, 190 + level * 420, 0.16, 0.05 + level * 0.05),   // level: 0〜1。溜まるほど高く
   chargeFull: () => { tone('square', 880, 880, 0.08, 0.07); tone('square', 1320, 1320, 0.22, 0.07, 0.08); },
   blast: () => { noise('bandpass', 700, 4200, 0.4, 0.45); tone('sawtooth', 520, 70, 0.4, 0.16); tone('triangle', 180, 45, 0.45, 0.3); },
+  freeze: () => { noise('highpass', 2500, 7500, 0.3, 0.16); [1319, 1760, 2349].forEach((f, i) => tone('triangle', f, f * 1.02, 0.2, 0.08, i * 0.05)); },
+  ring: () => { tone('sine', 420, 760, 0.12, 0.16); tone('sine', 760, 380, 0.2, 0.14, 0.1); tone('square', 210, 190, 0.26, 0.05); },
+  blade: () => { noise('highpass', 6500, 1400, 0.16, 0.34); tone('sawtooth', 1700, 500, 0.12, 0.08); },
   bossKill: () => { noise('lowpass', 3000, 70, 1.4, 0.55); tone('triangle', 240, 28, 1.4, 0.35); },
 };
 function sfx(name, arg) {
@@ -656,7 +762,7 @@ function smoothLoop(buf) {
 function wantedBgm() {
   const at = scene === 'pad' ? padReturn : scene;    // 設定画面では、開く前の曲を続ける
   if (['title', 'map', 'gameover'].includes(at) || area === 'town') return 'title';
-  if (isStage()) return area;
+  if (isStage()) return area === 'stage3' ? 'stage' : area;   // ステージ3は、ステージ1と同じ曲
   return !boss || boss.state === 'dying' ? 'win' : 'boss';
 }
 function updateBgm() {
@@ -728,6 +834,10 @@ let area = 'stage';               // 入っている場所：town / stage / boss
 let player, enemies, goal, trails, camX;
 let boss;                         // ボス部屋以外と、撃破後は null
 let fireball;
+let rings;                        // ジューマンの音波の輪
+let scroll;                       // 2段ジャンプの奥義書。取った後と、ステージ3以外では null
+let notice = 0;                   // 「おぼえた！」の残り表示時間（ステージの中で覚えたとき）
+let waterTime = 0;                // 水のゆれと凍る演出に使う時計
 let shards;                       // フリーズ忍者の氷の弾
 let sparks;                       // 攻撃を弾いた火花（表示専用）
 let talk;                         // 師匠との会話。会話中でなければ null
@@ -742,7 +852,10 @@ function resetGame() {
   blasts = [];
   shards = [];
   sparks = [];
-  boss = fireball = goal = talk = null;
+  rings = [];
+  frozen.clear();
+  notice = 0;
+  boss = fireball = goal = talk = scroll = null;
   loadTerrain();
   talkPan = 0;
   if (area === 'town') player = createPlayer(TOWN.startX, TOWN.floor - 44);
@@ -752,7 +865,8 @@ function resetGame() {
     const x = c * TILE, bottom = (r + 1) * TILE;
     if (ch === 'P') player = createPlayer(x + 10, bottom - 44);
     if (ch === 'E') enemies.push(createWalker(x + 6, bottom));
-    if (ch === 'B') boss = isIce() ? createNinja(x + TILE / 2, bottom) : createBoss(x + TILE / 2, bottom);
+    if (ch === 'B') boss = FOES[area].create(x + TILE / 2, bottom);
+    if (ch === 'K' && !save.doubleJump) scroll = { x: x + 4, y: bottom - 44, w: 40, h: 40 };
     if (ch === 'F') enemies.push({
       fly: true, x: x + (TILE - FLYER.w) / 2, y: r * TILE + (TILE - FLYER.h) / 2, w: FLYER.w, h: FLYER.h,
       homeX: x + (TILE - FLYER.w) / 2, homeY: r * TILE + (TILE - FLYER.h) / 2,
@@ -782,6 +896,7 @@ function createPlayer(x, y) {
     techOk: true,                  // 先行入力の斬撃を技にしてよいか。技の動作中におした分は技にしない
     charging: false, charge: 0,    // 攻撃ボタンをおし続けているか、溜めたフレーム数
     blastPose: 0,
+    airJumpUsed: false, puff: 0, puffX: 0, puffY: 0,   // 2段ジャンプ。puff: 足元の輪の残り表示時間
     safeX: x, safeY: y,
     anim: { sheet: 'idle', frame: 0, t: 0, land: 0, wasAir: false },   // 表示専用。挙動には使わない
   };
@@ -872,12 +987,15 @@ function clearArea(flag) {
 }
 
 // ===== ステージ選択 =====
+// 左右上下は、その向きのとなりのノード番号。from は道がつながる元のノード番号
 const MAP_NODES = [
-  { area: 'town', name: '街', x: 120, open: () => true },
-  { area: 'stage', name: 'ステージ1', x: 300, open: () => save.dive, clear: 'stageClear', hint: '街で 師匠に 技をならうと ひらくよ' },
-  { area: 'boss', name: 'ボス1', x: 480, open: () => save.stageClear, clear: 'bossClear', hint: 'ステージ1を クリアすると ひらくよ' },
-  { area: 'stage2', name: 'ステージ2', x: 660, open: () => save.bossClear, clear: 'stage2Clear', hint: 'ボス1を たおすと ひらくよ' },
-  { area: 'boss2', name: 'ボス2', x: 840, open: () => save.stage2Clear, clear: 'boss2Clear', hint: 'ステージ2を クリアすると ひらくよ' },
+  { area: 'town', name: '街', x: 120, y: 215, right: 1, open: () => true },
+  { area: 'stage', name: 'ステージ1', x: 270, y: 215, from: 0, left: 0, right: 2, open: () => save.dive, clear: 'stageClear', hint: '街で 師匠に 技をならうと ひらくよ' },
+  { area: 'boss', name: 'ボス1', x: 420, y: 215, from: 1, left: 1, right: 3, up: 3, down: 5, open: () => save.stageClear, clear: 'bossClear', hint: 'ステージ1を クリアすると ひらくよ' },
+  { area: 'stage2', name: 'ステージ2', x: 640, y: 150, from: 2, left: 2, right: 4, down: 5, open: () => save.bossClear, clear: 'stage2Clear', hint: 'ボス1を たおすと ひらくよ' },
+  { area: 'boss2', name: 'ボス2', x: 820, y: 150, from: 3, left: 3, down: 6, open: () => save.stage2Clear, clear: 'boss2Clear', hint: 'ステージ2を クリアすると ひらくよ' },
+  { area: 'stage3', name: 'ステージ3', x: 640, y: 390, from: 2, left: 2, up: 3, right: 6, open: () => save.bossClear, clear: 'stage3Clear', hint: 'ボス1を たおすと ひらくよ' },
+  { area: 'boss3', name: 'ボス3', x: 820, y: 390, from: 5, left: 5, up: 4, open: () => save.stage3Clear, clear: 'boss3Clear', hint: 'ステージ3を クリアすると ひらくよ' },
 ];
 const areaNode = () => MAP_NODES.find(n => n.area === area);
 let mapIndex = 0;
@@ -889,8 +1007,8 @@ function updateMap() {
     return;
   }
   if (pressed.has('erase')) { erasing = true; return; }
-  const move = (pressed.has('right') ? 1 : 0) - (pressed.has('left') ? 1 : 0);
-  mapIndex = Math.max(0, Math.min(MAP_NODES.length - 1, mapIndex + move));
+  const way = ['left', 'right', 'up', 'down'].find(a => pressed.has(a));
+  mapIndex = MAP_NODES[mapIndex][way] ?? mapIndex;
   const node = MAP_NODES[mapIndex];
   if (confirmed() && node.open()) { area = node.area; startPlay(); }
 }
@@ -913,6 +1031,10 @@ function masterTalk() {
     'なんと、フリーズ忍者まで倒したか！',
     'ならば『氷の技』をさずけよう。水を凍らせて、水の上を歩ける技じゃ。',
     'ここには水がないが、この先できっと役に立つぞ。',
+  ] };
+  if (save.rise && save.boss3Clear) return { lines: [
+    'あのジューマンまで倒すとは、見事じゃ！ 空と水を制したな。',
+    save.doubleJump ? 'もう教える技はない。おぬしは りっぱなサムライレンジャーじゃ。' : 'そういえば、水の地の奥に 奥義書がねむると聞く。水の上を歩けるなら、探してみるがよい。',
   ] };
   if (save.rise) return { lines: ['もう教える技はない。あとは実戦あるのみじゃ。'] };
   if (!save.bossClear) return { lines: [
@@ -1110,6 +1232,7 @@ const tick = v => Math.max(0, v - 1);
 
 function updatePlayer(p) {
   updateCharge(p);
+  p.puff = tick(p.puff);
   p.invuln = tick(p.invuln);
   p.dashCd = tick(p.dashCd);
   p.comboTimer = tick(p.comboTimer);
@@ -1118,7 +1241,7 @@ function updatePlayer(p) {
   p.atkBuf = pressed.has('attack') ? ATTACK.buffer : tick(p.atkBuf);
   if (pressed.has('attack')) p.techOk = !p.skill;
   p.coyote = p.onGround ? PHYS.coyote : tick(p.coyote);
-  if (p.onGround) p.airDashUsed = p.diveUsed = p.riseUsed = false;
+  if (p.onGround) p.airDashUsed = p.diveUsed = p.riseUsed = p.airJumpUsed = false;
 
   if (p.stun > 0) {
     p.stun--;
@@ -1150,6 +1273,15 @@ function updatePlayer(p) {
     p.jumping = true;
     p.onGround = false;
     p.jumpBuf = p.coyote = 0;
+    sfx('jump');
+  } else if (pressed.has('jump') && save.doubleJump && !p.onGround && !p.coyote && !p.airJumpUsed) {   // 2段ジャンプ
+    if (p.dash) endDash(p);
+    p.vy = PHYS.jumpVel;
+    p.jumping = p.airJumpUsed = true;
+    p.jumpBuf = 0;
+    p.puff = 16;
+    p.puffX = centerX(p);
+    p.puffY = p.y + p.h;
     sfx('jump');
   } else if (p.jumping && p.vy < 0 && !held('jump')) {
     p.vy *= PHYS.jumpCut;
@@ -1252,7 +1384,8 @@ function updateSafePoint(p) {
   }
 }
 function checkPit(p) {
-  if (p.y < STAGE_H + 40) return;
+  const sunk = p.y > WATER_Y + 4 && isPool(toTile(centerX(p)), 10);   // 水に落ちたら、体が沈んだところで戻す
+  if (p.y < STAGE_H + 40 && !sunk) return;
   hurtPlayer(p, HURT.pitDamage, 0);
   returnToSafePoint(p);
 }
@@ -1326,7 +1459,7 @@ function createBoss(centerX, bottom) {
   };
 }
 const centerX = o => o.x + o.w / 2;
-const bossSpec = () => area === 'boss2' ? NINJA : BOSS;
+const bossSpec = () => FOES[area].spec;
 function setBossState(b, state) {
   b.state = state;
   b.t = b.climb = 0;
@@ -1622,9 +1755,173 @@ function resolveNinjaCombat(b, p) {
   }
 }
 
+// ===== ボス3：ジューマン =====
+// state: wait → intro → hover ⇄ aim → fire。近づかれたら windup → slash → recover → retreat（ロケットで離れる）／ dying
+const random = (min, max) => min + Math.random() * (max - min);
+function createJuman(centerX, bottom) {
+  return {
+    x: centerX - JUMAN.w / 2, y: bottom - JUMAN.h, w: JUMAN.w, h: JUMAN.h, vx: 0, vy: 0, onGround: true,
+    dir: -1, hp: JUMAN.hp, state: 'wait', t: 0,
+    height: 0, keep: 200, time: 0, shots: 0, slashWait: 0, targetX: 0, hurtPose: 0,
+  };
+}
+function setJumanState(b, state) {
+  b.state = state;
+  b.t = 0;
+  const left = ROOM.col * TILE + 10, right = COLS * TILE - b.w - 10;
+  if (state === 'hover') {
+    b.keep = random(...JUMAN.keep);
+    b.time = Math.round(random(JUMAN.hover.min, JUMAN.hover.max));
+  }
+  if (state === 'fire') b.shots = 2 + Math.floor(Math.random() * 2);
+  if (state === 'retreat') {                         // 広く空いている側へ離れる
+    const { distance } = JUMAN.retreat, side = b.x < player.x ? -1 : 1;
+    const room = side < 0 ? player.x - left : right - player.x;
+    b.targetX = Math.max(left, Math.min(right, player.x + (room > 200 ? side : -side) * distance));
+    b.height = random(90, JUMAN.maxHeight);
+  }
+}
+// 目標の位置へ、ロケットでなめらかに近づく
+function jumanFly(b, x, height, speed, rise) {
+  const y = NINJA_FLOOR - b.h - height, left = ROOM.col * TILE, right = COLS * TILE - b.w;
+  const ease = (v, gap, max) => v + Math.max(-0.5, Math.min(0.5, Math.max(-max, Math.min(max, gap * 0.12)) - v));
+  b.vx = ease(b.vx, x - b.x, speed);
+  b.vy = ease(b.vy, y - b.y, rise);
+  b.x = Math.max(left, Math.min(right, b.x + b.vx));
+  b.y = Math.max(TILE, Math.min(NINJA_FLOOR - b.h, b.y + b.vy));
+}
+function updateJuman(b, p) {
+  b.t++;
+  b.hurtPose = tick(b.hurtPose);
+  b.slashWait = tick(b.slashWait);
+  const gap = centerX(p) - centerX(b), dist = Math.abs(gap);
+  const face = () => { if (gap) b.dir = Math.sign(gap); };
+  const { hover, ring, slash, retreat } = JUMAN;
+  const level = Math.max(0, Math.min(JUMAN.maxHeight, NINJA_FLOOR - (p.y + p.h / 2) - ring.from));   // 輪がプレイヤーに届く高さ
+  if (['hover', 'aim', 'fire'].includes(b.state)) {
+    face();
+    if (!b.slashWait && dist <= slash.range && p.y + p.h > b.y - 20 && p.y < b.y + b.h + 20) { setJumanState(b, 'windup'); return; }
+  }
+  switch (b.state) {
+    case 'wait':
+      if (dist <= JUMAN.startRange) setJumanState(b, 'intro');
+      break;
+    case 'intro':
+      if (b.t >= BOSS.intro) setJumanState(b, 'hover');
+      break;
+    case 'hover':
+      if (b.t % hover.change === 1) b.height = JUMAN.heights.filter(h => h !== b.height)[Math.floor(Math.random() * 2)];
+      jumanFly(b, p.x + (gap > 0 ? -1 : 1) * b.keep, b.height + 5 * Math.sin(b.t / 8), hover.speed, hover.rise);
+      if (b.t >= b.time) setJumanState(b, 'aim');
+      break;
+    case 'aim':
+      jumanFly(b, b.x, level, 1, 4);
+      if (b.t >= JUMAN.aim) setJumanState(b, 'fire');
+      break;
+    case 'fire':
+      jumanFly(b, b.x, level, 1, 1.6);
+      if (b.t % ring.gap === 1) {
+        rings.push({ x: centerX(b) + b.dir * 52 - ring.w / 2, y: b.y + b.h - ring.from - ring.h / 2, w: ring.w, h: ring.h, dir: b.dir, t: 0 });
+        sfx('ring');
+      }
+      if (b.t >= b.shots * ring.gap) setJumanState(b, 'hover');
+      break;
+    case 'windup':
+      jumanFly(b, b.x, NINJA_FLOOR - b.y - b.h, 1, 1);
+      if (b.t >= slash.windup) { face(); setJumanState(b, 'slash'); sfx('blade'); }
+      break;
+    case 'slash':
+      if (b.t >= slash.active) setJumanState(b, 'recover');
+      break;
+    case 'recover':
+      if (b.t >= slash.recover) { b.slashWait = slash.wait; setJumanState(b, 'retreat'); sfx('jump'); }
+      break;
+    case 'retreat': {
+      const over = (b.targetX - p.x) * (b.x - p.x) < 0 && b.y + b.h > p.y - 20;   // 頭上を越えるときは、先に上がる
+      jumanFly(b, over ? b.x : b.targetX, over ? JUMAN.maxHeight : b.height, retreat.speed, 7);
+      if (b.vx) b.dir = Math.sign(b.vx);
+      if (b.t >= retreat.time) setJumanState(b, 'hover');
+      break;
+    }
+    case 'dying': {                                  // 水の上なら、近い岸へ流れながら落ちる
+      const c = toTile(centerX(b));
+      if (isPool(c, 10) && !frozen.has(c)) { b.x += b.x < (ROOM.col + 10) * TILE ? -6 : 6; b.t = Math.min(b.t, 1); }
+      if (b.y + b.h < NINJA_FLOOR) {
+        b.vy = Math.min(PHYS.maxFall, b.vy + PHYS.gravity);
+        b.y = Math.min(NINJA_FLOOR - b.h, b.y + b.vy);
+        b.t = Math.min(b.t, 1);
+      }
+      if (b.t >= JUMAN.death) boss = null;
+      break;
+    }
+  }
+}
+function jumanBladeBox(b) {
+  if (b.state !== 'slash') return null;
+  const { w, h } = JUMAN.slash;
+  return { x: b.dir > 0 ? b.x + b.w - 8 : b.x - w + 8, y: b.y + 8, w, h };
+}
+// 音波の輪。まっすぐ横へ進み、画面の外に出たら消える。斬撃・技・斬撃波・衝撃波で打ち消せる
+function updateRings() {
+  const box = attackBox(player), tech = skillBox(player);
+  for (const r of rings) {
+    r.t++;
+    r.x += r.dir * JUMAN.ring.speed;
+    if (r.x > camX + VIEW_W || r.x + r.w < camX) { r.dead = true; continue; }
+    const wave = waves.find(w => !w.dead && overlap(w, r));
+    if (wave) wave.dead = true;
+    if (!wave && !(box && overlap(box, r)) && !(tech && overlap(tech, r)) && !blasts.some(b => overlap(b, r))) continue;
+    r.dead = true;
+    sparks.push({ x: centerX(r), y: r.y + r.h / 2, life: 14 });
+    sfx('guard');
+  }
+  rings = rings.filter(r => !r.dead);
+}
+function resolveJumanCombat(b, p) {
+  if (!inBattle(b)) return;
+  const { damage } = slashHits(b);
+  if (damage) {
+    b.hp -= damage;
+    b.hurtPose = ANIM.bossHurtTime;
+    sfx('hit');
+    if (b.hp <= 0) {
+      setJumanState(b, 'dying');
+      b.vy = 0;
+      rings = [];
+      sfx('bossKill');
+      return;
+    }
+  }
+  if (p.invuln) return;
+  const blade = jumanBladeBox(b);
+  if (overlap(b, p) || (blade && overlap(blade, p))) { hurtPlayer(p, JUMAN.damage, centerX(p) < centerX(b) ? -1 : 1); return; }
+  const r = rings.find(r => overlap(r, p));
+  if (r) {
+    r.dead = true;
+    hurtPlayer(p, JUMAN.damage, r.dir);
+  }
+}
+
+// ボス部屋ごとの、ボスの数値と処理
+const FOES = {
+  boss: { spec: BOSS, create: createBoss, update: updateBoss, resolve: resolveBossCombat, draw: drawBoss },
+  boss2: { spec: NINJA, create: createNinja, update: updateNinja, resolve: resolveNinjaCombat, draw: drawNinja },
+  boss3: { spec: JUMAN, create: createJuman, update: updateJuman, resolve: resolveJumanCombat, draw: drawJuman },
+};
+// 奥義書に触れたら、その場で2段ジャンプを覚える
+function updateScroll(p) {
+  notice = tick(notice);
+  if (!scroll || !overlap(scroll, p)) return;
+  scroll = null;
+  notice = 210;
+  setFlag('doubleJump');
+  sfx('learn');
+}
+
 // ===== 1ステップ（1/60秒） =====
 function step() {
   sceneTime++;
+  waterTime++;
   if (scene !== 'play' && !held('attack')) resetCharge(player);   // ポーズ中に離したら、溜めは消える
   talkPan = Math.max(0, Math.min(1, talkPan + (talk && !talk.learnT ? 1 : -1) / TOWN.panTime));
   const start = pressed.has('pause');
@@ -1662,19 +1959,21 @@ function step() {
   } else {
     updatePlayer(player);
     enemies.forEach(updateEnemy);
-    if (boss) (area === 'boss2' ? updateNinja : updateBoss)(boss, player);
+    if (boss) FOES[area].update(boss, player);
     updateFireball();
     updateShards();
+    updateRings();
     updateWaves(player);
     updateBlasts();
     resolveCombat();
-    if (scene === 'play') (area === 'boss2' ? resolveNinjaCombat : resolveBossCombat)(boss, player);
+    if (scene === 'play' && isBossRoom()) FOES[area].resolve(boss, player);
     clearWaves();
     bounceDive(player);
     if (scene === 'play') updateAnim(player);
     advanceAttack(player);
     updateSafePoint(player);
     checkPit(player);
+    updateScroll(player);
     trails.forEach(t => t.life--);
     trails = trails.filter(t => t.life > 0);
     updateCamera();
@@ -1714,11 +2013,13 @@ function prerender(img, [sx, sy, sw, sh], w, h) {
 }
 function prepareAssets() {
   for (const t of Object.values(TILES)) t.canvas = prerender(t.img, t.crop, TILE, TILE);
-  for (const bg of [BG, ICE_BG]) {
+  for (const bg of [BG, ICE_BG, WATER_BG]) {
     const { naturalWidth: w, naturalHeight: h } = bg.img;
     bg.canvas = prerender(bg.img, [0, 0, w, h], Math.round(w * VIEW_H / h), VIEW_H);
   }
   ICE_TILES.block.canvas = prerender(ICE_TILES.block.img, ICE_TILES.block.crop, TILE, TILE);
+  WATER_TILES.block.canvas = prerender(WATER_TILES.block.img, WATER_TILES.block.crop, TILE * 4, TILE * 2);
+  WATER_TILES.surface.canvas = prerender(WATER_TILES.surface.img, WATER_TILES.surface.crop, 300, 52);
   TOWN_BG.canvas = prerender(TOWN_BG.img, [0, 0, TOWN_BG.img.naturalWidth, TOWN_BG.img.naturalHeight], VIEW_W, VIEW_H);
   // 斬撃を受けた瞬間に光らせるための、白いシルエット
   for (const s of [SHEETS.enemyWalk, SHEETS.enemyFly]) {
@@ -1758,6 +2059,7 @@ function drawWorld() {
   ctx.save();
   ctx.translate(-Math.round(camX), -CAM_Y);
   if (isIce()) drawIceTerrain();
+  else if (isWater()) drawWaterTerrain();
   else {
     const c0 = toTile(camX);
     for (let r = 0; r < ROWS; r++) {
@@ -1770,8 +2072,9 @@ function drawWorld() {
   }
 
 
-  if (goal) drawTorii(goal, isIce() ? '#3fa9dc' : '#d9482b');
-  if (boss) (area === 'boss2' ? drawNinja : drawBoss)(boss);
+  if (goal) drawTorii(goal, { stage: '#d9482b', stage2: '#3fa9dc', stage3: '#14b4c6' }[area]);
+  if (scroll) drawScroll(scroll);
+  if (boss) FOES[area].draw(boss);
   for (const e of enemies) {
     const sheet = e.fly ? 'enemyFly' : 'enemyWalk', fps = e.fly ? ANIM.flyFps : ANIM.walkFps;
     const frame = Math.floor(e.animT * fps / 60) % SHEETS[sheet].feet.length;
@@ -1783,10 +2086,114 @@ function drawWorld() {
   }
 
   drawPlayer(player);
+  if (isWater()) drawPools();
+  rings.forEach(drawRing);
   if (fireball) drawFireball(fireball);
   shards.forEach(drawShard);
   sparks.forEach(drawSpark);
   ctx.restore();
+}
+// 水辺の地形。地面は岩、浮き足場と柱は1枚の絵を大きさに合わせて描く
+function drawWaterTerrain() {
+  const at = (c, r) => STAGE[r]?.[c];
+  const { block, pillar, platform } = WATER_TILES;
+  const c0 = toTile(camX), c1 = Math.min(COLS - 1, c0 + VIEW_W / TILE + 1);
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = Math.max(0, c0 - 4); c <= c1; c++) {      // 4: 足場の最大の長さ。左に隠れた端から描く
+      const ch = at(c, r);
+      if (ch === '#') {
+        ctx.drawImage(block.canvas, c % 4 * TILE, at(c, r - 1) === '#' ? TILE : 0, TILE, TILE, c * TILE, r * TILE, TILE, TILE);
+      } else if (ch === '=' && at(c - 1, r) !== '=') {
+        let n = 1;
+        while (at(c + n, r) === '=') n++;
+        const w = n * TILE + 8;
+        ctx.drawImage(platform.img, ...platform.crop, c * TILE - 4, r * TILE - 4, w, Math.min(56, w * 0.42));
+      } else if (ch === 'I' && at(c, r - 1) !== 'I' && !(at(c - 1, r) === 'I' && at(c - 1, r - 1) !== 'I')) {
+        let n = 1, h = 1;
+        while (at(c + n, r) === 'I' && at(c + n, r - 1) !== 'I') n++;
+        while (at(c, r + h) === 'I') h++;
+        const [sx, sy, sw, sh] = pillar.crop, w = n * TILE + 10;
+        ctx.drawImage(pillar.img, sx, sy, sw, Math.min(sh, sw * h * TILE / w), c * TILE - 5, r * TILE, w, h * TILE + 2);
+        ctx.drawImage(platform.img, 83, 190, 1178, 200, c * TILE - 5, r * TILE - 4, w, 18);   // 平らな上面
+      }
+    }
+  }
+}
+// 水場。ゆれる水面と、その下の半透明の水。凍った列は氷に変わる
+function drawPools() {
+  const { canvas } = WATER_TILES.surface, c0 = toTile(camX), c1 = Math.min(COLS - 1, c0 + VIEW_W / TILE + 1);
+  const deep = ctx.createLinearGradient(0, WATER_Y + 18, 0, STAGE_H);
+  deep.addColorStop(0, 'rgba(42,140,205,0.85)');
+  deep.addColorStop(1, 'rgba(16,64,150,0.7)');
+  const ice = c => frozen.has(c) && waterTime >= frozen.get(c);
+  for (let c = c0; c <= c1; c++) {
+    if (!isPool(c, 10)) continue;
+    const x = c * TILE;
+    rect(deep, x, WATER_Y + 18, TILE, STAGE_H - WATER_Y - 18);
+    if (!ice(c)) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, WATER_Y - 12, TILE, 70);
+      ctx.clip();
+      ctx.globalAlpha = 0.88;
+      const shift = (waterTime * 0.5) % canvas.width, bob = Math.round(2 * Math.sin(waterTime / 24));
+      for (let sx = Math.floor((x + shift) / canvas.width) * canvas.width - shift; sx < x + TILE; sx += canvas.width) {
+        ctx.drawImage(canvas, sx, WATER_Y - 8 + bob);
+      }
+      ctx.restore();
+      continue;
+    }
+    rect('#a9e2fb', x, WATER_Y, TILE, 40);                 // 氷の板
+    rect('#ffffff', x, WATER_Y, TILE, 5);
+    rect('#d8f4ff', x, WATER_Y + 5, TILE, 7);
+    rect('#5fb4e0', x, WATER_Y + 36, TILE, 4);
+    ctx.strokeStyle = '#6fc3ea';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    const k = c * 17 % 20;                                 // ひびの形を列ごとに変える
+    ctx.moveTo(x + 6 + k, WATER_Y + 12);
+    ctx.lineTo(x + 14 + k / 2, WATER_Y + 24);
+    ctx.lineTo(x + 26 - k / 2, WATER_Y + 35);
+    ctx.moveTo(x + 14 + k / 2, WATER_Y + 24);
+    ctx.lineTo(x + 38, WATER_Y + 18 + k / 3);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.beginPath();
+    ctx.moveTo(x + 30, WATER_Y + 12);
+    ctx.lineTo(x + 40, WATER_Y + 12);
+    ctx.lineTo(x + 30, WATER_Y + 32);
+    ctx.lineTo(x + 24, WATER_Y + 32);
+    ctx.fill();
+    const age = waterTime - frozen.get(c);                 // 凍った瞬間のきらめき
+    if (age < 16) {
+      ctx.globalAlpha = 1 - age / 16;
+      rect('#ffffff', x, WATER_Y - 4 - age, TILE, 8 + age);
+      ctx.globalAlpha = 1;
+    }
+  }
+}
+// 2段ジャンプの奥義書（巻物）。光りながら、ゆっくり上下する
+function drawScroll(s) {
+  const x = centerX(s), y = s.y + 20 + 3 * Math.sin(waterTime / 18), glow = 30 + 4 * Math.sin(waterTime / 12);
+  const g = ctx.createRadialGradient(x, y, 4, x, y, glow);
+  g.addColorStop(0, 'rgba(255,240,160,0.95)');
+  g.addColorStop(1, 'rgba(255,200,60,0)');
+  disc(g, x, y, glow);
+  rect('#6b2f1a', x - 19, y - 13, 38, 26);
+  rect('#fff3d0', x - 15, y - 11, 30, 22);
+  for (const d of [-1, 1]) {                               // 左右の軸
+    rect('#8a1f1f', x + d * 17 - 4, y - 17, 8, 34);
+    rect('#ffcf4a', x + d * 17 - 5, y - 19, 10, 4);
+    rect('#ffcf4a', x + d * 17 - 5, y + 15, 10, 4);
+  }
+  ctx.fillStyle = '#c0301f';                               // 上向きの矢印を2つ
+  for (const dy of [-5, 3]) {
+    ctx.beginPath();
+    ctx.moveTo(x - 7, y + dy + 4);
+    ctx.lineTo(x, y + dy - 3);
+    ctx.lineTo(x + 7, y + dy + 4);
+    ctx.fill();
+  }
 }
 // 氷の地形。浮き足場は1枚の絵を横幅に合わせて伸ばし、1列で3段の柱は柱の絵にする
 function drawIceTerrain() {
@@ -1838,6 +2245,18 @@ function drawPlayer(p) {
     ctx.restore();
   }
   if (charge) drawChargeSparks(p, charge);
+  if (p.puff) {                                           // 2段ジャンプの足元に広がる輪
+    ctx.save();
+    ctx.globalAlpha = p.puff / 16;
+    for (const [color, width] of [['#1f6bff', 6], ['#ffffff', 3]]) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.ellipse(p.puffX, p.puffY, 34 - p.puff, 9 - p.puff / 4, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   if (p.skill) drawSkill(p);
   waves.forEach(drawWave);
   blasts.forEach(drawBlast);
@@ -2105,10 +2524,64 @@ function drawSpark(s) {
   }
   ctx.restore();
 }
+function jumanPoseName(b) {
+  if (b.state === 'dying') return b.y + b.h < NINJA_FLOOR || b.t < JUMAN.downAt ? 'hurt' : 'down';
+  if (b.state === 'windup' || b.state === 'slash' || b.state === 'recover') return 'slash';
+  if (b.hurtPose) return 'hurt';
+  if (b.state === 'aim') return 'aim';
+  if (b.state === 'fire') return b.t % JUMAN.ring.gap < 14 ? 'fire' : 'aim';
+  if (b.state === 'wait' || b.state === 'intro') return 'idle';
+  return b.state === 'retreat' || Math.abs(b.vy) > 1.8 ? 'jump' : 'hover';
+}
+function drawJuman(b) {
+  const name = jumanPoseName(b), { img, foot } = JUMAN_POSES[name], k = JUMAN.scale;
+  const face = name === 'slash' ? -b.dir : b.dir;          // 斬る絵は、刃の軌跡が背中側にあるので、向きを逆にして相手へ向ける
+  ctx.save();
+  if (b.state === 'dying') ctx.globalAlpha = Math.min(1, (JUMAN.death - b.t) / 50);
+  ctx.translate(Math.round(centerX(b)), Math.round(b.y + b.h));
+  ctx.scale(face * k, k);
+  ctx.drawImage(img, -img.naturalWidth / 2, -foot);
+  ctx.restore();
+  const box = jumanBladeBox(b);                            // 刃の軌跡。実際に当たる範囲いっぱいに描く
+  if (!box) return;
+  const near = b.dir > 0 ? box.x : box.x + box.w, far = b.dir > 0 ? box.x + box.w : box.x;
+  ctx.save();
+  ctx.globalAlpha = 0.9 - b.t / JUMAN.slash.active * 0.4;
+  for (const [color, g] of [['#0f8f96', 0], ['#dffff6', 5]]) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(near, box.y + g);
+    ctx.quadraticCurveTo(far * 2 - near - b.dir * g * 2, box.y + box.h / 2, near, box.y + box.h - g);
+    ctx.quadraticCurveTo(near + (far - near) * 1.3, box.y + box.h / 2, near, box.y + g);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+// 音波の輪。進む向きに3重に広がる
+function drawRing(r) {
+  const y = r.y + r.h / 2, grow = Math.min(1, 0.45 + r.t * 0.08);
+  ctx.save();
+  for (const [back, size, alpha] of [[16, 0.7, 0.45], [8, 0.85, 0.7], [0, 1, 1]]) {
+    ctx.globalAlpha = alpha;
+    for (const [color, width] of [['#a63a00', 8], ['#ffb52e', 5], ['#fff6c8', 2]]) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.ellipse(centerX(r) - r.dir * back, y, 9 * size * grow, (r.h / 2 - 3) * size * grow, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
 // 登場カットイン：立ち絵と名前の帯
+const CUTIN = {
+  boss: { back: 'rgba(6,28,18,0.88)', line: '#6dff6a', name: '#d6ffc4', bar: '#59d957', img: PORTRAIT },
+  boss2: { back: 'rgba(6,20,44,0.88)', line: '#7fd8ff', name: '#d8f4ff', bar: '#5cc8ff', img: NINJA_POSES.idle },
+  boss3: { back: 'rgba(26,12,52,0.88)', line: '#ffc83a', name: '#f0e2ff', bar: '#a97bff', img: JUMAN_POSES.idle, flip: true },
+};
 function drawCutin(t) {
-  const top = 90, h = 200, ninja = area === 'boss2';
-  const back = ninja ? 'rgba(6,20,44,0.88)' : 'rgba(6,28,18,0.88)', line = ninja ? '#7fd8ff' : '#6dff6a';
+  const top = 90, h = 200;
+  const { back, line, name, img, flip } = CUTIN[area];
   const slide = Math.max(0, 1 - t / 12) + Math.max(0, (t - (BOSS.intro - 10)) / 10);   // 入りと抜け
   ctx.save();
   ctx.beginPath();
@@ -2119,18 +2592,22 @@ function drawCutin(t) {
   rect(line, 0, top, VIEW_W, 4);
   rect(line, 0, top + h - 4, VIEW_W, 4);
   ctx.globalAlpha = 1;
-  const img = (ninja ? NINJA_POSES.idle : PORTRAIT).img, w = 250;
-  ctx.drawImage(img, 610 + slide * 400, top + 8, w, w * img.naturalHeight / img.naturalWidth);
-  text(bossSpec().name, 330 - slide * 700, top + 122, 60, ninja ? '#d8f4ff' : '#d6ffc4');
+  const pic = img.img, w = 250;
+  ctx.save();
+  ctx.translate(735 + slide * 400, top + 8);
+  if (flip) ctx.scale(-1, 1);
+  ctx.drawImage(pic, -w / 2, 0, w, w * pic.naturalHeight / pic.naturalWidth);
+  ctx.restore();
+  text(bossSpec().name, 330 - slide * 700, top + 122, 60, name);
   ctx.restore();
 }
 function drawBossHud(b) {
   const w = 400, x = (VIEW_W - w) / 2;
-  const spec = bossSpec();
-  text(spec.name, VIEW_W / 2, 492, 18, spec === NINJA ? '#d8f4ff' : '#d6ffc4');
+  const spec = bossSpec(), { name, bar } = CUTIN[area];
+  text(spec.name, VIEW_W / 2, 492, 18, name);
   rect('#000', x - 2, 500, w + 4, 20);
   rect('#6b2020', x, 502, w, 16);
-  rect(spec === NINJA ? '#5cc8ff' : b.healed ? '#ffb13b' : '#59d957', x, 502, w * Math.max(0, b.hp) / spec.hp, 16);
+  rect(b.healed ? '#ffb13b' : bar, x, 502, w * Math.max(0, b.hp) / spec.hp, 16);
 }
 function drawHud() {
   text('HP', 20, 37, 18, '#fff', 'left');
@@ -2210,30 +2687,35 @@ function drawPadConfig() {
     ? (padName ? 'パッドのボタンを 押してください　　Esc で キャンセル' : 'パッドが つながっていません　　Esc で キャンセル')
     : `↑ ↓ で えらぶ　　${confirmKeys('Enter', 'Start')} で けってい　　Esc で もどる`, VIEW_W / 2, 496, 18);
 }
-// ステージ選択：横一列の道と3つの拠点
+// ステージ選択：1本の道と、ボス1から先の2つのルート
 function drawMap() {
-  const y = 330;
   drawBackground(0);
   rect('rgba(8,10,18,0.55)', 0, 0, VIEW_W, VIEW_H);
-  text('ステージ選択', VIEW_W / 2, 80, 38, '#ffe27a');
-  MAP_NODES.slice(1).forEach((n, i) => {                  // 道
-    const from = MAP_NODES[i].x;
-    rect('#0a1230', from, y - 9, n.x - from, 18);
-    rect(n.open() ? '#e8c98a' : '#6b7180', from, y - 6, n.x - from, 12);
-  });
+  text('ステージ選択', VIEW_W / 2, 58, 36, '#ffe27a');
+  for (const [outline, width] of [[true, 18], [false, 12]]) {   // 道。ボス1で二またに分かれる
+    for (const n of MAP_NODES.slice(1)) {
+      const from = MAP_NODES[n.from];
+      ctx.strokeStyle = outline ? '#0a1230' : n.open() ? '#e8c98a' : '#6b7180';
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(n.x, n.y);
+      ctx.stroke();
+    }
+  }
   MAP_NODES.forEach((n, i) => {
-    const open = n.open();
+    const open = n.open(), y = n.y;
     disc(i === mapIndex ? '#ffe27a' : '#0a1230', n.x, y, 48);
-    disc(open ? { town: '#4f9d69', stage: '#3f7fc4', boss: '#8c4bb0', stage2: '#2c5f9e', boss2: '#33408f' }[n.area] : '#565c68', n.x, y, 42);
+    disc(open ? { town: '#4f9d69', stage: '#3f7fc4', boss: '#8c4bb0', stage2: '#2c5f9e', boss2: '#33408f', stage3: '#1c7f86', boss3: '#5b3a9e' }[n.area] : '#565c68', n.x, y, 42);
     if (open) drawNodeIcon(n.area, n.x, y);
     else drawLock(n.x, y);
-    text(n.name, n.x, y + 82, 24, open ? '#fff' : '#98a1b3');
-    if (n.clear && save[n.clear]) text('クリア！', n.x, y + 112, 20, '#ffe27a');
+    text(n.name, n.x, y + 76, 22, open ? '#fff' : '#98a1b3');
+    if (n.clear && save[n.clear]) text('クリア！', n.x, y + 99, 17, '#ffe27a');
   });
   const node = MAP_NODES[mapIndex];
   const hop = Math.abs(Math.sin(sceneTime / 14)) * 6;
-  drawSprite({ x: node.x, y: y - 54 - hop, w: 0, h: 0 }, 1, 'idle', Math.floor(sceneTime * ANIM.idleFps / 60) % 4);
-  text(node.open() ? `← → で えらぶ　　${confirmKeys('Enter', 'Z')} で はいる` : node.hint, VIEW_W / 2, 488, 20, node.open() ? '#fff' : '#ffb13b');
+  drawSprite({ x: node.x, y: node.y - 54 - hop, w: 0, h: 0 }, 1, 'idle', Math.floor(sceneTime * ANIM.idleFps / 60) % 4);
+  text(node.open() ? `← → ↑ ↓ で えらぶ　　${confirmKeys('Enter', 'Z')} で はいる` : node.hint, VIEW_W / 2, 516, 20, node.open() ? '#fff' : '#ffb13b');
   text('データをけす（キーボードX）', 14, VIEW_H - 12, 12, '#c9d3e6', 'left');
   if (erasing) drawOverlay('データを けしますか？', '#ff5a4a', 'Enter ／ Z で けす　　X で やめる', 'おぼえた技と クリアの記録が なくなります');
 }
@@ -2247,8 +2729,8 @@ function drawNodeIcon(kind, x, y) {
     ctx.lineTo(x, y - 25);
     ctx.lineTo(x + 27, y - 3);
     ctx.fill();
-  } else if (kind === 'stage' || kind === 'stage2') {      // 鳥居
-    const color = kind === 'stage' ? '#ff6a4a' : '#8fe0ff';
+  } else if (kind.startsWith('stage')) {                  // 鳥居
+    const color = { stage: '#ff6a4a', stage2: '#8fe0ff', stage3: '#7dffd8' }[kind];
     rect(color, x - 25, y - 21, 50, 7);
     rect(color, x - 19, y - 8, 38, 5);
     rect(color, x - 16, y - 16, 6, 38);
@@ -2266,6 +2748,18 @@ function drawNodeIcon(kind, x, y) {
     rect('#14204a', x - 13, y - 5, 26, 8);
     rect('#5cc8ff', x - 9, y - 3, 6, 4);
     rect('#5cc8ff', x + 3, y - 3, 6, 4);
+  } else if (kind === 'boss3') {                          // ジューマンの顔（紫のかぶとと、金の角）
+    disc('#7a55d8', x, y + 2, 21);
+    ctx.fillStyle = '#ffc83a';
+    ctx.beginPath();
+    ctx.moveTo(x - 30, y - 24);
+    ctx.lineTo(x, y - 4);
+    ctx.lineTo(x + 30, y - 24);
+    ctx.lineTo(x, y + 6);
+    ctx.fill();
+    rect('#ff4a3a', x - 13, y + 5, 10, 5);
+    rect('#ff4a3a', x + 3, y + 5, 10, 5);
+    rect('#f2f4fa', x - 6, y + 13, 12, 7);
   } else {                                                // ボスの顔（目と口）
     disc('#59d957', x, y, 24);
     ctx.fillStyle = '#10261a';
@@ -2330,10 +2824,15 @@ function draw() {
     drawTown();
     if (scene === 'pause') drawPause('');
   } else {
-    drawBackground(camX, isIce() ? ICE_BG : BG);
+    drawBackground(camX, isIce() ? ICE_BG : isWater() ? WATER_BG : BG);
     drawWorld();
     if (boss && boss.state === 'intro') drawCutin(boss.t);
     if (inBattle(boss) || (boss && boss.state === 'dying')) drawBossHud(boss);
+    if (notice) {
+      rect('rgba(0,0,0,0.6)', 0, 120, VIEW_W, 130);
+      text('2段ジャンプ を おぼえた！', VIEW_W / 2, 186, 48, '#ffe27a');
+      text('空中で もう1回 ジャンプボタンを おすと、さらに高く とべるぞ', VIEW_W / 2, 228, 20);
+    }
     if (scene === 'pause') drawPause('R でリトライ　　');
     if (scene === 'gameover') drawOverlay('ゲームオーバー', '#ff5a4a', 'R ／ Start でリトライ');
     if (scene === 'clear') drawOverlay(isBossRoom() ? 'ボスを たおした！' : `${areaNode().name} クリア！`, '#ffe27a', `${confirmKeys('Enter', 'Z')} でステージ選択へ`);
@@ -2362,7 +2861,7 @@ resetGame();
 new Set(Object.values(BGM.tracks).flat().filter(Boolean)).forEach(loadBgm);   // 完了を待たずにゲームは始まる
 rect('#0b0d12', 0, 0, VIEW_W, VIEW_H);
 text('読み込み中…', VIEW_W / 2, VIEW_H / 2, 22);
-Promise.all([...Object.values(SHEETS), ...Object.values(TILES), ...Object.values(ICE_TILES), ...Object.values(NINJA_POSES), BG, ICE_BG, TOWN_BG, PORTRAIT].map(loadImage)).then(() => {
+Promise.all([...Object.values(SHEETS), ...Object.values(TILES), ...Object.values(ICE_TILES), ...Object.values(NINJA_POSES), ...Object.values(WATER_TILES), ...Object.values(JUMAN_POSES), BG, ICE_BG, WATER_BG, TOWN_BG, PORTRAIT].map(loadImage)).then(() => {
   prepareAssets();
   pressed.clear();                             // 読み込み中の入力は捨てる
   requestAnimationFrame(t => { lastTime = t; requestAnimationFrame(frame); });
