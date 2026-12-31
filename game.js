@@ -1,8 +1,15 @@
 'use strict';
-// サムライレンジャー 段階11：ステージ3（水）とボス「ジューマン」、2段ジャンプ
+// サムライレンジャー 段階12：敵の攻撃を「予備動作 → 攻撃 → 隙」の3段に統一
 
 // ===== 調整用パラメータ（単位：px, フレーム, px/フレーム） =====
 const VIEW_W = 960, VIEW_H = 540, TILE = 48, STEP_MS = 1000 / 60;
+
+// 敵の攻撃の3段構え（ミリ秒）。すべてのボスの攻撃がこの値を使う。1つだけ変えたいときは、各ボスの設定の windup / recover を直す
+const WINDUP_MS = 600;           // 予備動作。攻撃ごとに専用のポーズ・光・音がつく
+const STRIKE_MS = 167;           // 攻撃。近接は判定が出ている時間、飛び道具は撃つポーズの時間
+const RECOVER_MS = 800;          // 攻撃後の隙。動かず、次の攻撃もしない
+const msToFrames = ms => Math.round(ms / STEP_MS);
+const WINDUP = msToFrames(WINDUP_MS), STRIKE = msToFrames(STRIKE_MS), RECOVER = msToFrames(RECOVER_MS);
 
 const PHYS = {
   gravity: 0.6,
@@ -62,8 +69,8 @@ const BOSS = {
   startRange: 360,               // この横距離（中心どうし）まで近づくと戦闘開始
   intro: 90,                     // 登場カットイン
   restMin: 40, restMax: 80,      // 技と技の間に歩く時間
-  claw: { range: 140, windup: 18, active: 10, recover: 30, w: 100, h: 90, top: 18 },   // top: 体の上端からの位置
-  fire: { min: 160, max: 380, pose: 16, size: 26, speed: 3.2, reach: 420, height: 44 },   // height: 足元から弾の中心まで
+  claw: { range: 140, windup: WINDUP, active: STRIKE, recover: RECOVER, w: 100, h: 90, top: 18 },   // top: 体の上端からの位置
+  fire: { min: 160, max: 380, windup: WINDUP, active: STRIKE, recover: RECOVER, size: 26, speed: 3.2, reach: 420, height: 44 },   // height: 足元から弾の中心まで
   heal: { at: 10, cast: 70, amount: 6 },
   death: 60,
 };
@@ -75,12 +82,12 @@ const NINJA = {                  // ボス2
   ceiling: TILE,                 // 天井の下面のy
   clingFoot: 100,                // 壁に張り付いたとき、絵の足元が床から何px上か
   leap: 34, wallJump: 34, cling: 90, kick: 52,   // 各動作の時間
-  shot: { first: 34, gap: 44, speed: 3, spread: 0.7, size: 16, throwSpeed: 3.8 },   // spread: 斜め下の角度（ラジアン）
-  drop: { wait: 14, speed: 12 },
-  land: 20, ground: 164, ready: 16,   // 着地の隙。地上フェイズの長さと、壁へ跳ぶ前のしゃがみ
+  shot: { windup: WINDUP, active: STRIKE, recover: RECOVER, speed: 3, spread: 0.7, size: 16, throwSpeed: 3.8 },   // spread: 斜め下の角度（ラジアン）
+  drop: { windup: WINDUP, speed: 26, recover: RECOVER },   // speed: 天井から床まで0.2秒
+  ground: 270, ready: 16,        // 地上フェイズの長さ（攻撃2回ぶん）と、壁へ跳ぶ前のしゃがみ
   skate: { speed: 3.4, accel: 0.25, time: 46 },
-  throwing: { windup: 18, recover: 20 },
-  claw: { range: 95, windup: 18, active: 12, recover: 16, w: 66, h: 100, top: 12 },
+  throwing: { windup: WINDUP, active: STRIKE, recover: RECOVER },
+  claw: { range: 95, windup: WINDUP, active: 12, recover: RECOVER, w: 66, h: 100, top: 12 },
   death: 110, downAt: 36,        // 倒れ込みのコマに変わる時間
 };
 const JUMAN = {                  // ボス3。いつでも攻撃が当たる
@@ -92,9 +99,8 @@ const JUMAN = {                  // ボス3。いつでも攻撃が当たる
   heights: [6, 60, 140],         // 浮く高さ（床から足まで）。この中を上下に動く
   maxHeight: 190,
   hover: { min: 70, max: 120, change: 42, speed: 3, rise: 5 },   // change: 高さを変える間隔
-  aim: 28,
-  ring: { gap: 26, speed: 4.2, w: 24, h: 52, from: 60 },   // from: 足元から輪の中心まで
-  slash: { range: 95, windup: 14, active: 10, recover: 12, w: 70, h: 110, wait: 50 },   // wait: 次に斬るまでの間
+  ring: { windup: WINDUP, recover: RECOVER, gap: 26, speed: 4.2, w: 24, h: 52, from: 60 },   // from: 足元から輪の中心まで
+  slash: { range: 95, windup: WINDUP, active: STRIKE, recover: RECOVER, w: 70, h: 110, wait: 50 },   // wait: 次に斬るまでの間
   retreat: { time: 46, speed: 7, distance: 310 },
   death: 120, downAt: 24,
 };
@@ -716,6 +722,16 @@ const SFX = {
   freeze: () => { noise('highpass', 2500, 7500, 0.3, 0.16); [1319, 1760, 2349].forEach((f, i) => tone('triangle', f, f * 1.02, 0.2, 0.08, i * 0.05)); },
   ring: () => { tone('sine', 420, 760, 0.12, 0.16); tone('sine', 760, 380, 0.2, 0.14, 0.1); tone('square', 210, 190, 0.26, 0.05); },
   blade: () => { noise('highpass', 6500, 1400, 0.16, 0.34); tone('sawtooth', 1700, 500, 0.12, 0.08); },
+  fire: () => { noise('lowpass', 1800, 300, 0.25, 0.3); tone('sawtooth', 260, 90, 0.22, 0.1); },
+  // 予備音。攻撃ごとに違う音で、終わり（約0.6秒後）が攻撃の瞬間
+  cueClaw: () => { tone('sawtooth', 75, 210, 0.55, 0.13); tone('square', 620, 620, 0.06, 0.05, 0.42); },                       // 低いうなり
+  cueFire: () => { noise('bandpass', 250, 1700, 0.58, 0.32); tone('triangle', 110, 330, 0.55, 0.12); },                        // 炎が燃え上がる
+  cueFan: () => [1047, 1319, 1568].forEach((f, i) => tone('triangle', f, f, 0.16, 0.09, i * 0.16)),                              // 氷の粒が3つ、上がっていく
+  cueDrop: () => tone('sine', 1500, 260, 0.58, 0.16),                                                                          // 落ちてくる笛
+  cueThrow: () => [0, 0.2, 0.4].forEach(d => tone('square', 1760, 1760, 0.07, 0.05, d)),                                       // 同じ高さの3連打
+  cueSwipe: () => { noise('highpass', 2200, 8000, 0.5, 0.16); tone('sawtooth', 900, 1900, 0.5, 0.05); },                       // 爪をとぐ
+  cueRing: () => [196, 247, 294, 392].forEach((f, i) => tone('sawtooth', f, f, 0.15, 0.06, i * 0.13)),                           // ラッパの前ぶれ
+  cueBlade: () => { tone('triangle', 2600, 2600, 0.5, 0.09); tone('triangle', 3900, 3900, 0.35, 0.05, 0.05); },                // 澄んだ金属音
   bossKill: () => { noise('lowpass', 3000, 70, 1.4, 0.55); tone('triangle', 240, 28, 1.4, 0.35); },
 };
 function sfx(name, arg) {
@@ -1450,7 +1466,7 @@ function resolveCombat() {
 }
 
 // ===== ボス =====
-// state: wait（待機）→ intro（カットイン）→ walk ⇄ windup→claw→recover / fire / heal → dying
+// state: wait（待機）→ intro（カットイン）→ walk ⇄ windup→claw→recover / aim→fire→cool / heal → dying
 function createBoss(centerX, bottom) {
   return {
     x: centerX - BOSS.w / 2, y: bottom - BOSS.h, w: BOSS.w, h: BOSS.h, vy: 0, onGround: true,
@@ -1463,6 +1479,8 @@ const bossSpec = () => FOES[area].spec;
 function setBossState(b, state) {
   b.state = state;
   b.t = b.climb = 0;
+  if (state === 'windup') sfx('cueClaw');
+  if (state === 'aim') sfx('cueFire');
   if (state === 'walk') b.rest = BOSS.restMin + Math.floor(Math.random() * (BOSS.restMax - BOSS.restMin + 1));
 }
 const inBattle = b => b && !['wait', 'intro', 'dying'].includes(b.state);
@@ -1479,7 +1497,7 @@ function updateBoss(b, p) {
     if (b.t >= BOSS.death) boss = null;
     return;
   }
-  if (gap) b.dir = Math.sign(gap);
+  if (gap && ['walk', 'intro', 'heal'].includes(b.state)) b.dir = Math.sign(gap);   // 攻撃の向きは、構えた時に決まる
   if (b.state === 'intro') {
     if (b.t >= BOSS.intro) setBossState(b, 'walk');
     return;
@@ -1497,22 +1515,27 @@ function updateBoss(b, p) {
     else if (dist > BOSS.speed && moveX(b, b.dir * BOSS.speed) && canClimb(b)) b.climb = BOSS.climbTime;
     if (b.t >= b.rest) {
       if (dist <= claw.range) setBossState(b, 'windup');
-      else if (dist >= fire.min && dist <= fire.max && !fireball) setBossState(b, 'fire');
+      else if (dist >= fire.min && dist <= fire.max && !fireball) setBossState(b, 'aim');
     }
   } else if (b.state === 'windup') {
-    if (b.t >= claw.windup) setBossState(b, 'claw');
+    if (b.t >= claw.windup) { setBossState(b, 'claw'); sfx('slash'); }
   } else if (b.state === 'claw') {
     if (b.t >= claw.active) setBossState(b, 'recover');
   } else if (b.state === 'recover') {
     if (b.t >= claw.recover) setBossState(b, 'walk');
-  } else if (b.state === 'fire') {
-    if (b.t >= fire.pose) {
+  } else if (b.state === 'aim') {
+    if (b.t >= fire.windup) {
       fireball = {
         x: (b.dir > 0 ? b.x + b.w : b.x) - fire.size / 2, y: b.y + b.h - fire.height - fire.size / 2,
         w: fire.size, h: fire.size, dir: b.dir, moved: 0,
       };
-      setBossState(b, 'walk');
+      setBossState(b, 'fire');
+      sfx('fire');
     }
+  } else if (b.state === 'fire') {
+    if (b.t >= fire.active) setBossState(b, 'cool');
+  } else if (b.state === 'cool') {
+    if (b.t >= fire.recover) setBossState(b, 'walk');
   } else if (b.state === 'heal' && b.t >= heal.cast) {
     b.hp = Math.min(BOSS.hp, b.hp + heal.amount);
     setBossState(b, 'walk');
@@ -1575,8 +1598,8 @@ function resolveBossCombat(b, p) {
 }
 
 // ===== ボス2：フリーズ忍者 =====
-// state: wait → intro → leap（天井へ） → ceiling → drop → 地上 → wallJump → cling → kick → ceiling …／ dying
-// 地上: land → skate ⇄ throw、近づかれたら windup → claw → recover。最後に ready（しゃがみ）→ wallJump
+// state: wait → intro → leap（天井へ） → ceiling（構えて撃つ×2〜3）→ hang（隙）→ drop（構えて落下）→ 地上 → wallJump → cling → kick → ceiling …／ dying
+// 地上: land（落下の隙）→ skate ⇄ throw、近づかれたら windup → claw → recover。最後に ready（しゃがみ）→ wallJump
 const NINJA_GROUND = ['land', 'skate', 'throw', 'windup', 'claw', 'recover', 'ready'];
 const NINJA_FLOOR = 10 * TILE;
 function createNinja(centerX, bottom) {
@@ -1592,6 +1615,9 @@ function setNinjaState(b, state) {
   b.t = 0;
   const left = ROOM.col * TILE, right = COLS * TILE - b.w, mid = (left + right) / 2;
   const go = (x, y) => { b.from = { x: b.x, y: b.y }; b.to = { x, y }; };
+  if (state === 'drop') sfx('cueDrop');
+  if (state === 'throw') sfx('cueThrow');
+  if (state === 'windup') sfx('cueSwipe');
   if (state === 'leap') go(b.x, NINJA.ceiling);
   if (state === 'ceiling') b.shots = 2 + Math.floor(Math.random() * 2);
   if (state === 'land') b.groundT = b.vx = 0;
@@ -1639,16 +1665,20 @@ function updateNinja(b, p) {
       break;
     case 'ceiling': {
       face();
-      const n = (b.t - shot.first) / shot.gap;       // 何回目の発射か
-      if (n >= 0 && Number.isInteger(n) && n < b.shots) {
+      const cycle = shot.windup + shot.active, t = b.t % cycle;   // 1回ごとに構えて撃つ
+      if (b.t >= cycle * b.shots) { setNinjaState(b, 'hang'); break; }
+      if (t === 1) sfx('cueFan');
+      if (t === shot.windup) {
         for (const a of [-1, 0, 1]) addShard(centerX(b), b.y + 100, Math.PI / 2 + a * shot.spread, shot.speed);
         sfx('shard');
       }
-      if (n >= b.shots) setNinjaState(b, 'drop');
       break;
     }
+    case 'hang':
+      if (b.t >= shot.recover) setNinjaState(b, 'drop');
+      break;
     case 'drop':
-      if (b.t <= NINJA.drop.wait) break;
+      if (b.t <= NINJA.drop.windup) break;
       b.y += NINJA.drop.speed;
       if (b.y + b.h >= NINJA_FLOOR) {
         b.y = NINJA_FLOOR - b.h;
@@ -1657,8 +1687,7 @@ function updateNinja(b, p) {
       }
       break;
     case 'land':
-      face();
-      if (b.t >= NINJA.land) setNinjaState(b, 'skate');
+      if (b.t >= NINJA.drop.recover) setNinjaState(b, 'skate');
       break;
     case 'skate': {
       if (b.groundT >= NINJA.ground) { b.vx = 0; setNinjaState(b, 'ready'); break; }
@@ -1676,7 +1705,7 @@ function updateNinja(b, p) {
         addShard(x, y, Math.atan2(p.y + p.h / 2 - y, Math.max(40, Math.abs(centerX(p) - x)) * b.dir), shot.throwSpeed);
         sfx('shard');
       }
-      if (b.t >= throwing.windup + throwing.recover) setNinjaState(b, 'skate');
+      if (b.t >= throwing.windup + throwing.active + throwing.recover) setNinjaState(b, 'skate');
       break;
     case 'windup':
       if (b.t >= claw.windup) { setNinjaState(b, 'claw'); sfx('slash'); }
@@ -1756,7 +1785,7 @@ function resolveNinjaCombat(b, p) {
 }
 
 // ===== ボス3：ジューマン =====
-// state: wait → intro → hover ⇄ aim → fire。近づかれたら windup → slash → recover → retreat（ロケットで離れる）／ dying
+// state: wait → intro → hover → aim → fire → cool（隙）→ hover。近づかれたら windup → slash → recover → retreat（ロケットで離れる）／ dying
 const random = (min, max) => min + Math.random() * (max - min);
 function createJuman(centerX, bottom) {
   return {
@@ -1773,6 +1802,8 @@ function setJumanState(b, state) {
     b.keep = random(...JUMAN.keep);
     b.time = Math.round(random(JUMAN.hover.min, JUMAN.hover.max));
   }
+  if (state === 'aim') sfx('cueRing');
+  if (state === 'windup') { b.vx = 0; sfx('cueBlade'); }
   if (state === 'fire') b.shots = 2 + Math.floor(Math.random() * 2);
   if (state === 'retreat') {                         // 広く空いている側へ離れる
     const { distance } = JUMAN.retreat, side = b.x < player.x ? -1 : 1;
@@ -1798,8 +1829,8 @@ function updateJuman(b, p) {
   const face = () => { if (gap) b.dir = Math.sign(gap); };
   const { hover, ring, slash, retreat } = JUMAN;
   const level = Math.max(0, Math.min(JUMAN.maxHeight, NINJA_FLOOR - (p.y + p.h / 2) - ring.from));   // 輪がプレイヤーに届く高さ
-  if (['hover', 'aim', 'fire'].includes(b.state)) {
-    face();
+  if (b.state === 'hover' || b.state === 'aim') face();                    // 攻撃の向きは、撃つ前に決まる
+  if (b.state === 'hover') {
     if (!b.slashWait && dist <= slash.range && p.y + p.h > b.y - 20 && p.y < b.y + b.h + 20) { setJumanState(b, 'windup'); return; }
   }
   switch (b.state) {
@@ -1816,7 +1847,7 @@ function updateJuman(b, p) {
       break;
     case 'aim':
       jumanFly(b, b.x, level, 1, 4);
-      if (b.t >= JUMAN.aim) setJumanState(b, 'fire');
+      if (b.t >= ring.windup) setJumanState(b, 'fire');
       break;
     case 'fire':
       jumanFly(b, b.x, level, 1, 1.6);
@@ -1824,16 +1855,21 @@ function updateJuman(b, p) {
         rings.push({ x: centerX(b) + b.dir * 52 - ring.w / 2, y: b.y + b.h - ring.from - ring.h / 2, w: ring.w, h: ring.h, dir: b.dir, t: 0 });
         sfx('ring');
       }
-      if (b.t >= b.shots * ring.gap) setJumanState(b, 'hover');
+      if (b.t >= b.shots * ring.gap) setJumanState(b, 'cool');
+      break;
+    case 'cool':                                     // ロケットを休めて、低い所まで下りる
+      jumanFly(b, b.x, 0, 1, 5);
+      if (b.t >= ring.recover) setJumanState(b, 'hover');
       break;
     case 'windup':
       jumanFly(b, b.x, NINJA_FLOOR - b.y - b.h, 1, 1);
-      if (b.t >= slash.windup) { face(); setJumanState(b, 'slash'); sfx('blade'); }
+      if (b.t >= slash.windup) { setJumanState(b, 'slash'); sfx('blade'); }
       break;
     case 'slash':
       if (b.t >= slash.active) setJumanState(b, 'recover');
       break;
     case 'recover':
+      jumanFly(b, b.x, 0, 1, 5);
       if (b.t >= slash.recover) { b.slashWait = slash.wait; setJumanState(b, 'retreat'); sfx('jump'); }
       break;
     case 'retreat': {
@@ -1900,6 +1936,35 @@ function resolveJumanCombat(b, p) {
     r.dead = true;
     hurtPlayer(p, JUMAN.damage, r.dir);
   }
+}
+
+// いま、どの攻撃のどの段か。{ kind, phase: 'windup' | 'strike' | 'recover', k: その段の進み（0〜1） }。攻撃中でなければ null
+const PHASES = {
+  boss: {
+    windup: ['claw', 'windup', BOSS.claw.windup], claw: ['claw', 'strike', BOSS.claw.active], recover: ['claw', 'recover', BOSS.claw.recover],
+    aim: ['fire', 'windup', BOSS.fire.windup], fire: ['fire', 'strike', BOSS.fire.active], cool: ['fire', 'recover', BOSS.fire.recover],
+  },
+  boss2: {
+    ceiling: ['fan', NINJA.shot], hang: ['fan', 'recover', NINJA.shot.recover],
+    drop: ['drop', { windup: NINJA.drop.windup, active: STRIKE }], land: ['drop', 'recover', NINJA.drop.recover],
+    throw: ['throw', NINJA.throwing],
+    windup: ['swipe', 'windup', NINJA.claw.windup], claw: ['swipe', 'strike', NINJA.claw.active], recover: ['swipe', 'recover', NINJA.claw.recover],
+  },
+  boss3: {
+    aim: ['ring', 'windup', JUMAN.ring.windup], fire: ['ring', 'strike', JUMAN.ring.gap * 3], cool: ['ring', 'recover', JUMAN.ring.recover],
+    windup: ['blade', 'windup', JUMAN.slash.windup], slash: ['blade', 'strike', JUMAN.slash.active], recover: ['blade', 'recover', JUMAN.slash.recover],
+  },
+};
+function attackPhase(b) {
+  const def = PHASES[area]?.[b.state];
+  if (!def) return null;
+  const [kind, phase, time] = def;
+  if (typeof phase === 'string') return { kind, phase, k: Math.min(1, b.t / time) };
+  const { windup, active, recover } = phase;         // 1つの state の中で段が進む攻撃
+  const t = b.state === 'ceiling' ? b.t % (windup + active) : b.t;
+  if (t < windup) return { kind, phase: 'windup', k: t / windup };
+  if (t < windup + active || !recover) return { kind, phase: 'strike', k: Math.min(1, (t - windup) / active) };
+  return { kind, phase: 'recover', k: Math.min(1, (t - windup - active) / recover) };
 }
 
 // ボス部屋ごとの、ボスの数値と処理
@@ -2074,7 +2139,10 @@ function drawWorld() {
 
   if (goal) drawTorii(goal, { stage: '#d9482b', stage2: '#3fa9dc', stage3: '#14b4c6' }[area]);
   if (scroll) drawScroll(scroll);
-  if (boss) FOES[area].draw(boss);
+  if (boss) {
+    FOES[area].draw(boss);
+    drawPhase(boss);
+  }
   for (const e of enemies) {
     const sheet = e.fly ? 'enemyFly' : 'enemyWalk', fps = e.fly ? ANIM.flyFps : ANIM.walkFps;
     const frame = Math.floor(e.animT * fps / 60) % SHEETS[sheet].feet.length;
@@ -2365,9 +2433,10 @@ function bossPose(b) {
     case 'walk': return ['bossMove', Math.floor(b.t / ANIM.bossStepHold) % 2];
     case 'windup': return ['bossAttack', 0];
     case 'claw': return ['bossAttack', 1];
-    case 'fire': return ['bossAttack', 2];
+    case 'aim': case 'fire': return ['bossAttack', 2];
+    case 'recover': case 'cool': return ['bossMove', 3];   // 膝をつく
     case 'heal': return ['bossAttack', 3];
-    default: return ['boss', 0];                     // 待機・カットイン・ツメの後隙
+    default: return ['boss', 0];                     // 待機・カットイン
   }
 }
 function drawBoss(b) {
@@ -2450,11 +2519,17 @@ function ninjaPoseName(b) {
   if (b.hurtPose) return 'hurt';
   switch (b.state) {
     case 'leap': return b.t < 20 ? 'jump' : 'aircurl';
-    case 'ceiling': return 'ceiling';
+    case 'ceiling': case 'hang': return 'ceiling';
     case 'drop': return 'drop';
-    case 'land': case 'windup': case 'recover': case 'ready': return 'crouch';
+    case 'windup': return 'jump';                    // 片腕を振り上げる
+    case 'land': return b.t < 10 ? 'crouch' : 'down1';
+    case 'recover': return 'down1';                  // 腕を垂らして前かがみ
+    case 'ready': return 'crouch';
     case 'skate': return Math.abs(b.vx) < 1 ? 'crouch' : `skate${Math.floor(b.t / 6) % 4 + 1}`;
-    case 'throw': return b.t < NINJA.throwing.windup ? 'throw1' : 'throw2';
+    case 'throw': {
+      const { windup, active } = NINJA.throwing;
+      return b.t < windup ? 'throw1' : b.t < windup + active ? 'throw2' : 'down1';
+    }
     case 'claw': return 'claw';
     case 'wallJump': return 'jump';
     case 'cling': return 'wallcling';
@@ -2526,16 +2601,17 @@ function drawSpark(s) {
 }
 function jumanPoseName(b) {
   if (b.state === 'dying') return b.y + b.h < NINJA_FLOOR || b.t < JUMAN.downAt ? 'hurt' : 'down';
-  if (b.state === 'windup' || b.state === 'slash' || b.state === 'recover') return 'slash';
+  if (b.state === 'slash') return 'slash';
   if (b.hurtPose) return 'hurt';
   if (b.state === 'aim') return 'aim';
   if (b.state === 'fire') return b.t % JUMAN.ring.gap < 14 ? 'fire' : 'aim';
-  if (b.state === 'wait' || b.state === 'intro') return 'idle';
+  if (['wait', 'intro', 'windup'].includes(b.state)) return 'idle';
+  if (b.state === 'cool' || b.state === 'recover') return b.y + b.h > NINJA_FLOOR - 12 ? 'idle' : 'hover';
   return b.state === 'retreat' || Math.abs(b.vy) > 1.8 ? 'jump' : 'hover';
 }
 function drawJuman(b) {
   const name = jumanPoseName(b), { img, foot } = JUMAN_POSES[name], k = JUMAN.scale;
-  const face = name === 'slash' ? -b.dir : b.dir;          // 斬る絵は、刃の軌跡が背中側にあるので、向きを逆にして相手へ向ける
+  const face = name === 'slash' || b.state === 'windup' ? -b.dir : b.dir;   // 構えは、背中側の刃を相手へ向ける。斬る絵は、刃の軌跡が背中側にあるので、向きを逆にして相手へ向ける
   ctx.save();
   if (b.state === 'dying') ctx.globalAlpha = Math.min(1, (JUMAN.death - b.t) / 50);
   ctx.translate(Math.round(centerX(b)), Math.round(b.y + b.h));
@@ -2571,6 +2647,97 @@ function drawRing(r) {
       ctx.stroke();
     }
   }
+  ctx.restore();
+}
+// 攻撃の段を見せる演出。予備動作は攻撃ごとに形と色が違う光、隙は頭の上の汗
+const CUES = {                   // [形, 色, 体の中心から前へ, 足元から上へ]
+  claw: ['glint', '#8dff5a', 48, 92], fire: ['orb', '#ff9a2e', 58, 80],
+  throw: ['crystal', '#5cc8ff', 60, 106], swipe: ['glint', '#4aa8ff', 66, 108],
+  ring: ['rings', '#ffb52e', 50, 100], blade: ['glint', '#d07bff', 54, 88],
+};
+function drawPhase(b) {
+  const now = attackPhase(b);
+  if (!now || now.phase === 'strike') return;
+  const { kind, phase, k } = now, x = centerX(b), foot = b.y + b.h;
+  ctx.save();
+  if (phase === 'recover') {                               // 息切れの汗
+    const top = b.state === 'hang' ? foot + 6 : foot - Math.min(b.h, 116) - 6;
+    for (let i = 0; i < 3; i++) {
+      const t = (k * 3 + i / 3) % 1, dx = (i - 1) * 20;
+      ctx.globalAlpha = 1 - t;
+      for (const [color, r] of [['#12408f', 6], ['#d8f4ff', 4]]) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x + dx * (1 + t * 0.8), top - 18 * Math.sin(t * Math.PI) + 4, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (kind === 'fan') {                             // 撃つ3方向へ、氷の粒が育つ
+    for (const a of [-1, 0, 1]) drawCrystal(x, b.y + 100, Math.PI / 2 + a * NINJA.shot.spread, 18 + 8 * k, k);
+  } else if (kind === 'drop') {                            // 落ちる場所の床に印。縮んで重なったときに落ちてくる
+    for (const [color, w] of [['#5a0d16', 9], ['#ff4a4a', 5]]) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = w;
+      for (const r of [34, 34 + 60 * (1 - k)]) {
+        ctx.beginPath();
+        ctx.ellipse(x, NINJA_FLOOR - 4, r, r * 0.22, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  } else {
+    const [shape, color, front, up] = CUES[kind];
+    drawCue(shape, color, x + b.dir * front, foot - up, k, b.dir);
+  }
+  ctx.restore();
+}
+function drawCue(shape, color, x, y, k, dir) {
+  const line = (r, width, stroke) => {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r * 0.4, r, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  };
+  if (shape === 'crystal') { drawCrystal(x, y, dir > 0 ? 0 : Math.PI, 0, k * 1.3); return; }
+  if (shape === 'rings') {                                 // 外から3重の輪が、ラッパの口へ縮んで集まる
+    for (let i = 0; i < 3; i++) {
+      const r = 8 + 40 * (1 - (k * 2 + i / 3) % 1);
+      line(r, 7, '#a63a00');
+      line(r, 4, color);
+    }
+    return;
+  }
+  if (shape === 'orb') {                                   // 火の粉が集まり、玉がふくらむ
+    const r = 5 + 15 * k;
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4 + k * 3, d = r + 34 * (1 - (k * 3 + i / 8) % 1);
+      rect('#ffe27a', x + Math.cos(a) * d - 2, y + Math.sin(a) * d - 2, 5, 5);
+    }
+    disc('#a63a00', x, y, r + 3);
+    disc(color, x, y, r);
+    disc('#fff6c8', x, y, r * 0.5);
+    return;
+  }
+  const r = 12 + 30 * k;                                   // 刃先で光る十字の星。だんだん大きくなる
+  ctx.translate(x, y);
+  ctx.rotate(k * Math.PI / 2);
+  for (const [fill, size, thin] of [[color, r, 7], ['#ffffff', r * 0.65, 4]]) {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4, d = i % 2 ? thin : size;
+      ctx.lineTo(Math.cos(a) * d, Math.sin(a) * d);
+    }
+    ctx.fill();
+  }
+}
+function drawCrystal(x, y, angle, away, size) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.translate(away, 0);
+  ctx.scale(size, size);
+  drawShard({ x: 0, y: 0, w: 0, h: 0, vx: 1, vy: 0 });
   ctx.restore();
 }
 // 登場カットイン：立ち絵と名前の帯
